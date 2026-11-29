@@ -168,6 +168,33 @@ def test_linked_cli_copies_only_projection_and_distinguishes_missing_from_networ
     assert len(commands) == 5
 
 
+def test_linked_storage_upserts_exactly_one_projection(target, monkeypatch):
+    payload = _payload(bio="English description")
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            projection = Path(command[3])
+            assert projection.name == "donor.json"
+            assert list(projection.parent.iterdir()) == [projection]
+            assert projection.read_bytes() == payload
+        else:
+            Path(command[4]).write_bytes(payload)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(sync.subprocess, "run", run)
+    remote = sync.LinkedStorage("supabase", target, httpx.URL(_URL))
+
+    remote.upload("donor", payload)
+    assert remote.read("donor").digest == sync._digest(payload)
+
+    upload, download = calls
+    assert upload[4] == download[3] == f"ss:///{_BUCKET}/snapshots/donor.json"
+    assert "--recursive" in upload
+    assert "--recursive" not in download
+
+
 def test_watcher_avoids_idle_requests_retries_latest_and_rejects_rollback(target, monkeypatch):
     path = target / "donor.json"
     old = _payload(bio="Первый")
@@ -223,3 +250,120 @@ def test_new_enrichment_progress_can_publish_but_old_running_cannot_replace_fina
     assert sync._is_older(storage.decode_snapshot(_payload(status="running", profile_checked_at="2026-11-29"), "donor"), final)
     newer = storage.decode_snapshot(_payload(status="running", profile_checked_at="2026-11-30"), "donor")
     assert sync._is_older(newer, final) is False
+
+
+def test_optional_translation_round_trips_through_private_storage(target, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    source = _source(bio="English biography")
+    source["rows"][0]["bio_ru"] = "  Биография по-русски  "
+    _transport(monkeypatch, lambda _: httpx.Response(200, json=source))
+    with _client() as client:
+        for response in (client.get(f"{_ROUTE}/donor"), client.post(_ROUTE, json={"input": "donor"})):
+            assert response.status_code == 200
+            row = response.json()["rows"][0]
+            assert row["bio"] == "English biography"
+            assert row["bio_ru"] == "Биография по-русски"
+        source["rows"][0]["bio_ru"] = " English \n biography "
+        row = client.get(f"{_ROUTE}/donor").json()["rows"][0]
+        assert "bio_ru" not in row
+
+
+class _RecordingStorage:
+    def __init__(self, content=None):
+        self.content = content
+        self.uploads = 0
+
+    def read(self, username):
+        if self.content:
+            return sync.Published(storage.decode_snapshot(self.content, username), sync._digest(self.content))
+        return None
+
+    def upload(self, username, content):
+        self.content = content
+        self.uploads += 1
+
+
+def test_watch_projects_exact_bio_cache_and_preserves_translation_on_restart(target, monkeypatch):
+    original = " \u00a0English\nbiography "
+    source = _payload(bio=original)
+    path = target / "donor.json"
+    path.write_bytes(source)
+    cache = target / "bio-cache.json"
+    cache.write_text(json.dumps({sync._digest(original.strip().encode()): "Другая строка"}))
+    remote = _RecordingStorage(sync._content(storage.decode_snapshot(source, "donor")))
+    monkeypatch.setattr(sync, "LinkedStorage", lambda *_: remote)
+    checks = 0
+
+    def wait(_seconds):
+        nonlocal checks
+        checks += 1
+        if checks == 1:
+            assert remote.uploads == 0
+            cache.write_text(json.dumps({sync._digest(original.encode()): "Русская биография"}))
+        elif checks == 2:
+            assert remote.uploads == 1
+            assert remote.read("donor").snapshot.rows[0].bio_ru == "Русская биография"
+            assert path.read_bytes() == source
+            cache.write_text("{неполный JSON")
+        elif checks == 3:
+            assert remote.uploads == 1
+            cache.unlink()
+        elif checks == 4:
+            assert remote.uploads == 1
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync.time, "sleep", wait)
+    with pytest.raises(KeyboardInterrupt):
+        sync._run(path, target, "/example/supabase", watch=True, poll_seconds=5, bio_cache=cache)
+
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5)
+    assert remote.uploads == 1
+    assert remote.read("donor").snapshot.rows[0].bio_ru == "Русская биография"
+
+    cache.write_text(json.dumps({sync._digest(original.encode()): "Русская биография"}))
+    updated = _payload(bio="Changed description")
+    path.write_bytes(updated)
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    assert remote.uploads == 2
+    assert path.read_bytes() == updated
+    assert remote.read("donor").snapshot.rows[0].bio == "Changed description"
+    assert remote.read("donor").snapshot.rows[0].bio_ru is None
+
+
+def test_new_translation_cannot_mask_seen_rollback_or_running_after_final(target, monkeypatch):
+    path = target / "donor.json"
+    cache = target / "bio-cache.json"
+    old = _payload(bio="Old text")
+    final = _payload(bio="New text")
+    remote = _RecordingStorage()
+    monkeypatch.setattr(sync, "LinkedStorage", lambda *_: remote)
+
+    path.write_bytes(old)
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    path.write_bytes(final)
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    assert remote.uploads == 2
+
+    path.write_bytes(old)
+    cache.write_text(json.dumps({sync._digest(b"Old text"): "Старый текст"}))
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    path.write_bytes(_payload(bio="New text", status="running"))
+    cache.write_text(json.dumps({sync._digest(b"New text"): "Новый текст"}))
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    assert remote.uploads == 2
+    assert remote.read("donor").snapshot.status == "partial"
+    assert remote.read("donor").snapshot.rows[0].bio == "New text"
+
+    path.write_bytes(final)
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    sync._run(path, target, "/example/supabase", watch=False, poll_seconds=5, bio_cache=cache)
+    assert remote.uploads == 3
+    assert remote.read("donor").snapshot.rows[0].bio_ru == "Новый текст"
+
+
+@pytest.mark.parametrize("value", [None, 17, " \t\n ", " An \n English \t biography "])
+def test_translation_cache_skips_invalid_and_unchanged_strings(value):
+    snapshot = storage.decode_snapshot(_payload(bio="An English biography"), "donor")
+    cache = {sync._digest(b"An English biography"): value}
+    sync._apply_bio_translations(snapshot, cache, None)
+    assert "bio_ru" not in json.loads(sync._content(snapshot))["rows"][0]

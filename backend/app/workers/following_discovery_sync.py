@@ -19,7 +19,12 @@ from typing import NamedTuple
 
 import httpx
 
-from app.radar.following_discovery import DiscoveryError, Snapshot, normalize_input
+from app.radar.following_discovery import (
+    DiscoveryError,
+    Snapshot,
+    normalize_bio_translation,
+    normalize_input,
+)
 from app.radar.following_storage import (
     DEFAULT_BUCKET,
     decode_snapshot,
@@ -38,16 +43,52 @@ class Signature(NamedTuple):
     mtime_ns: int
 
 
+class InputSignatures(NamedTuple):
+    snapshot: Signature
+    bio_cache: Signature | None
+
+
 def _signature(stat: os.stat_result) -> Signature:
     return Signature(stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
-def _content(snapshot: Snapshot) -> bytes:
-    return snapshot.model_dump_json().encode("utf-8")
+def _inputs(path: Path, bio_cache: Path | None) -> InputSignatures:
+    snapshot = _signature(path.stat())
+    try:
+        cached = _signature(bio_cache.stat()) if bio_cache is not None else None
+    except OSError:
+        cached = None
+    return InputSignatures(snapshot, cached)
+
+
+def _content(snapshot: Snapshot, *, without_translations: bool = False) -> bytes:
+    exclude = {"rows": {"__all__": {"bio_ru"}}} if without_translations else None
+    return snapshot.model_dump_json(exclude=exclude).encode("utf-8")
 
 
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def _read_bio_cache(path: Path | None) -> dict:
+    if path is None:
+        return {}
+    try:
+        value = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _apply_bio_translations(snapshot: Snapshot, cache: dict, previous: Snapshot | None) -> None:
+    known = {row.username: row for row in previous.rows if row.bio_ru} if previous else {}
+    for row in snapshot.rows:
+        if not row.bio:
+            continue
+        translated = normalize_bio_translation(row.bio, cache.get(_digest(row.bio.encode("utf-8"))))
+        saved = known.get(row.username)
+        same_original = saved.bio_ru if saved and saved.bio == row.bio else None
+        row.bio_ru = translated or row.bio_ru or same_original
 
 
 def _stamp(value: datetime | str) -> datetime:
@@ -107,26 +148,28 @@ class History:
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            value = {"seen": [], "latest": None}
+            value = {"seen": [], "latest": None, "latest_base": None}
         except ValueError:
             raise DiscoveryError(503, "Локальная история синхронизации повреждена.") from None
         seen = value.get("seen") if isinstance(value, dict) else None
         latest = value.get("latest") if isinstance(value, dict) else None
+        latest_base = value.get("latest_base", latest) if isinstance(value, dict) else None
         if (not isinstance(seen, list) or any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-f]{64}", item) for item in seen)
-                or (latest is not None and latest not in seen)):
+                or (latest is not None and latest not in seen) or (latest_base is not None and latest_base not in seen)):
             raise DiscoveryError(503, "Локальная история синхронизации повреждена.")
         self.digests = set(seen)
         self.latest = latest
+        self.latest_base = latest_base
 
-    def remember(self, digest: str) -> None:
-        if self.latest == digest:
+    def remember(self, digest: str, base_digest: str) -> None:
+        if self.latest == digest and self.latest_base == base_digest:
             return
-        updated = self.digests | {digest}
+        updated = self.digests | {digest, base_digest}
         temporary = None
         try:
             with NamedTemporaryFile(dir=self.path.parent, prefix=".discovery-sync-", delete=False) as stream:
                 temporary = Path(stream.name)
-                stream.write(json.dumps({"seen": sorted(updated), "latest": digest}).encode("utf-8"))
+                stream.write(json.dumps({"seen": sorted(updated), "latest": digest, "latest_base": base_digest}).encode("utf-8"))
                 stream.flush()
                 os.fsync(stream.fileno())
             temporary.replace(self.path)
@@ -135,6 +178,7 @@ class History:
                 temporary.unlink(missing_ok=True)
         self.digests = updated
         self.latest = digest
+        self.latest_base = base_digest
 
 
 class LinkedStorage:
@@ -148,7 +192,10 @@ class LinkedStorage:
         command = [self.binary, "storage", "cp", source, destination,
                    "--linked", "--experimental", "--workdir", str(self.workdir), "--output-format", "json"]
         if upload:
-            command.extend(["--cache-control", "no-cache, no-store, max-age=0", "--content-type", "application/json"])
+            # Для существующего объекта CLI делает upsert в режиме --recursive.
+            # upload() передаёт один файл из отдельного временного каталога.
+            command.extend(["--recursive", "--cache-control", "no-cache, no-store, max-age=0",
+                            "--content-type", "application/json"])
         try:
             result = subprocess.run(command, timeout=45, stdin=subprocess.DEVNULL, capture_output=True,
                                     env={**os.environ, "DO_NOT_TRACK": "1"}, check=False)
@@ -179,37 +226,44 @@ class LinkedStorage:
             self._copy(str(projection), self._object(username), upload=True)
 
 
-def _sync(path: Path, signature: Signature, username: str, storage: LinkedStorage, history: History) -> str:
+def _sync(path: Path, signatures: InputSignatures, username: str, storage: LinkedStorage, history: History,
+          bio_cache: Path | None = None) -> str:
     with path.open("rb") as stream:
         raw = stream.read()
-        if _signature(os.fstat(stream.fileno())) != signature:
+        if _signature(os.fstat(stream.fileno())) != signatures.snapshot:
             raise DiscoveryError(409, "Локальный снимок обновился во время чтения.")
     snapshot = decode_snapshot(raw, username)
+    cache = _read_bio_cache(bio_cache)
+    base_digest = _digest(_content(snapshot, without_translations=True))
+    published = storage.read(username)
+    previous = published.snapshot if published else None
+    previous_base = _digest(_content(previous, without_translations=True)) if previous else None
+    if previous and base_digest != previous_base and (_is_older(snapshot, previous) or base_digest in history.digests):
+        return _STALE
+    _apply_bio_translations(snapshot, cache, previous)
     content = _content(snapshot)
     digest = _digest(content)
-    published = storage.read(username)
-    if published:
+    if published and previous_base is not None:
         if published.digest == digest:
-            history.remember(digest)
+            history.remember(digest, base_digest)
             return _UNCHANGED
-        previous = _digest(_content(published.snapshot))
-        if previous != digest:
-            if digest in history.digests or _is_older(snapshot, published.snapshot):
+        if _digest(_content(previous)) != digest:
+            if digest in history.digests and digest != base_digest:
                 return _STALE
-            history.remember(previous)
-    elif digest in history.digests and digest != history.latest:
+            history.remember(published.digest, previous_base)
+    elif base_digest in history.digests and base_digest != history.latest_base:
         return _STALE
-    if _signature(path.stat()) != signature:
-        raise DiscoveryError(409, "Локальный снимок обновился во время сверки.")
+    if _inputs(path, bio_cache) != signatures:
+        raise DiscoveryError(409, "Снимок или кэш переводов обновился во время сверки.")
     storage.upload(username, content)
     stored = storage.read(username)
     if not stored or stored.digest != digest:
         raise DiscoveryError(503, "Облачный снимок ещё не подтвердил контрольную сумму. Сверка повторится.")
-    history.remember(digest)
+    history.remember(digest, base_digest)
     return f"Снимок @{username} обновлён. Подписок {snapshot.collected}, SHA-256 {digest[:12]}."
 
 
-def _run(path: Path, workdir: Path, binary: str, *, watch: bool, poll_seconds: float) -> None:
+def _run(path: Path, workdir: Path, binary: str, *, watch: bool, poll_seconds: float, bio_cache: Path | None = None) -> None:
     username = path.stem
     if path.suffix != ".json" or normalize_input(username) != username:
         raise DiscoveryError(400, "Ожидается имя файла вида username.json с нормализованным ником.")
@@ -223,10 +277,10 @@ def _run(path: Path, workdir: Path, binary: str, *, watch: bool, poll_seconds: f
         previous_error = None
         while True:
             try:
-                signature = _signature(path.stat())
-                if signature != verified:
-                    print(_sync(path, signature, username, storage, history), flush=True)
-                    verified = signature
+                signatures = _inputs(path, bio_cache)
+                if signatures != verified:
+                    print(_sync(path, signatures, username, storage, history, bio_cache), flush=True)
+                    verified = signatures
                     previous_error = None
             except (DiscoveryError, OSError) as exc:
                 detail = exc.message if isinstance(exc, DiscoveryError) else "Локальный снимок временно недоступен."
@@ -243,6 +297,7 @@ def _run(path: Path, workdir: Path, binary: str, *, watch: bool, poll_seconds: f
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, help="Путь к файлу username.json")
+    parser.add_argument("--bio-cache", type=Path, help="JSON со словарём SHA-256 исходных описаний и переводов")
     parser.add_argument("--workdir", type=Path, required=True, help="Корень связанного проекта Supabase")
     parser.add_argument("--supabase-cli", default="supabase", help="Путь к установленному Supabase CLI")
     parser.add_argument("--watch", action="store_true", help="Отслеживать изменения снимка и повторять сверку после сбоя")
@@ -255,7 +310,8 @@ def main() -> int:
         parser.error("Supabase CLI недоступен. Укажите путь через --supabase-cli")
     try:
         _run(args.snapshot.expanduser().absolute(), args.workdir.expanduser().resolve(), binary,
-             watch=args.watch, poll_seconds=args.poll_seconds)
+             watch=args.watch, poll_seconds=args.poll_seconds,
+             bio_cache=args.bio_cache.expanduser().absolute() if args.bio_cache else None)
     except DiscoveryError as exc:
         print(exc.message, flush=True)
         return 1

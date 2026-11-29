@@ -13,7 +13,15 @@ from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from app.radar import following_apify as apify
 from app.radar import following_meta as meta
@@ -68,10 +76,21 @@ def normalize_input(value: str) -> str:
     return name
 
 
+def normalize_bio_translation(bio: str | None, translated: object) -> str | None:
+    if not bio or not isinstance(translated, str):
+        return None
+    original_words = bio.split()
+    translated_words = translated.split()
+    if not original_words or not translated_words or original_words == translated_words:
+        return None
+    return translated.strip()
+
+
 class Row(BaseModel):
     username: str
     name: str | None = None
     bio: str | None = None
+    bio_ru: str | None = None
     followers: _COUNTER | None = None
     following: _COUNTER | None = None
     posts: _COUNTER | None = None
@@ -90,12 +109,20 @@ class Row(BaseModel):
             datetime.fromisoformat(value.replace("Z", "+00:00"))
         return value
 
+    @model_serializer(mode="wrap")
+    def serialize_translation(self, serialize: SerializerFunctionWrapHandler):
+        value = serialize(self)
+        if self.bio_ru is None:
+            value.pop("bio_ru", None)
+        return value
+
     @model_validator(mode="after")
     def check_links(self) -> Row:
         name = _username(self.username)
         if not name:
             raise ValueError("Некорректный ник строки")
         self.username = name
+        self.bio_ru = normalize_bio_translation(self.bio, self.bio_ru)
         self.profile_url = f"{_IG_URL}{name}/"
         if self.reel_url:
             url = _instagram_url(self.reel_url)
@@ -434,8 +461,9 @@ def _meta_step(run: ActiveRun) -> tuple[bool, str | None]:
                     row.profile_status = "available"
                     row.name = _text(profile.get("name")) or row.name
                     biography = _text(profile.get("biography"))
-                    if biography is not None:
+                    if biography is not None and biography != row.bio:
                         row.bio = biography
+                        row.bio_ru = None
                     for field, key in (("followers", "followers_count"), ("following", "follows_count"), ("posts", "media_count")):
                         count = _counter(profile.get(key))
                         if count is not None:
