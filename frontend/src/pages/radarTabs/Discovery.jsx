@@ -42,7 +42,7 @@ function Coverage({ snapshot }) {
   )
 }
 
-function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect }) {
+function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect, showOriginalBio, setShowOriginalBio }) {
   return (
     <div className="rs-table-wrap" role="region" aria-label="Результаты поиска авторов" tabIndex={0}>
       <table className="rs-table rs-discovery-table">
@@ -50,7 +50,15 @@ function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect 
           <tr>
             <th className="rs-th rs-th-left" scope="col">Выбор</th>
             <th className="rs-th rs-th-left" scope="col">Аккаунт</th>
-            <th className="rs-th rs-th-left" scope="col">Описание</th>
+            <th className="rs-th rs-th-left" scope="col" aria-label="Описание">
+              <div className="rs-discovery-bio-heading">
+                Описание
+                <div className="seg" role="group" aria-label="Язык описаний профилей">
+                  <button type="button" className={!showOriginalBio ? 'on' : undefined} aria-pressed={!showOriginalBio} onClick={() => setShowOriginalBio(false)}>Русский</button>
+                  <button type="button" className={showOriginalBio ? 'on' : undefined} aria-pressed={showOriginalBio} onClick={() => setShowOriginalBio(true)}>Оригинал</button>
+                </div>
+              </div>
+            </th>
             {METRICS.map(([key, label]) => {
               const direction = sort?.key === key ? sort.direction : undefined
               return (
@@ -97,7 +105,7 @@ function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect 
                     </span>
                   )}
                 </td>
-                <td className="rs-discovery-bio">{row.bio || '—'}</td>
+                <td className="rs-discovery-bio">{(showOriginalBio ? row.bio : row.bio_ru || row.bio) || '—'}</td>
                 {METRICS.map(([key]) => <td className="rs-td-num" key={key}><span className="num">{fmtCount(row[key])}</span></td>)}
                 <td>
                   {isPrivate ? 'Закрыт' : row.private === false ? 'Открыт' : dataStatus || '—'}
@@ -119,8 +127,8 @@ function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect 
   )
 }
 
-export default function Discovery({ onSourcesChanged }) {
-  const [input, setInput] = useState(`@${DEFAULT_USERNAME}`)
+export default function Discovery({ donor = DEFAULT_USERNAME, onSourcesChanged }) {
+  const [input, setInput] = useState(`@${donor}`)
   const [snapshot, setSnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -130,6 +138,7 @@ export default function Discovery({ onSourcesChanged }) {
   const [pollError, setPollError] = useState(null)
   const [pollAttempt, setPollAttempt] = useState(0)
   const [filter, setFilter] = useState('')
+  const [showOriginalBio, setShowOriginalBio] = useState(false)
   const [onlyOutsideSources, setOnlyOutsideSources] = useState(false)
   const [sort, setSort] = useState(null)
   const [selected, setSelected] = useState(() => new Set())
@@ -143,16 +152,16 @@ export default function Discovery({ onSourcesChanged }) {
 
   useEffect(() => {
     const controller = new AbortController()
-    getDiscovery(DEFAULT_USERNAME, controller.signal)
+    getDiscovery(donor, controller.signal)
       .then(result => { if (!controller.signal.aborted) setSnapshot(result) })
       .catch(error => {
         if (!controller.signal.aborted) {
-          setLoadError(error.status === 404 ? `Сохранённый список @${DEFAULT_USERNAME} пока недоступен.` : error.message)
+          setLoadError(error.status === 404 ? `Сохранённый список @${donor} пока недоступен.` : error.message)
         }
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [loadAttempt])
+  }, [donor, loadAttempt])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -225,7 +234,7 @@ export default function Discovery({ onSourcesChanged }) {
     const query = filter.trim().replace(/^@/, '').toLocaleLowerCase('ru-RU')
     const found = (snapshot?.rows || []).filter(row =>
       (!onlyOutsideSources || !saved.has(row.username)) &&
-      (!query || [row.username, row.name, row.bio].some(value => value?.toLocaleLowerCase('ru-RU').includes(query))),
+      (!query || [row.username, row.name, row.bio, row.bio_ru].some(value => value?.toLocaleLowerCase('ru-RU').includes(query))),
     )
     if (!sort) return found
     return found.sort((a, b) => {
@@ -379,7 +388,19 @@ export default function Discovery({ onSourcesChanged }) {
           </p>}
           {exportError && <p className="banner banner-error" role="alert">{exportError}</p>}
         </div>
-        {rows.length > 0 && <DiscoveryTable rows={rows} sort={sort} onSort={pickSort} selected={selected} saved={saved} adding={adding} onSelect={select} />}
+        {rows.length > 0 && (
+          <DiscoveryTable
+            rows={rows}
+            sort={sort}
+            onSort={pickSort}
+            selected={selected}
+            saved={saved}
+            adding={adding}
+            onSelect={select}
+            showOriginalBio={showOriginalBio}
+            setShowOriginalBio={setShowOriginalBio}
+          />
+        )}
         {snapshot?.rows.length > 0 && !rows.length && <p className="rs-empty" role="status">По этому фильтру авторов нет.</p>}
         {snapshot?.rows.length === 0 && ['complete', 'partial'].includes(snapshot.status) && <p className="rs-empty">В списке пока нет профилей.</p>}
       </section>

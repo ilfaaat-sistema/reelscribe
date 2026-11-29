@@ -61,6 +61,10 @@
 .radar .rs-discovery-table .rs-td-num .num { font-size: .8rem; }
 .radar .rs-discovery-table .rs-th:first-child { width: 112px; }
 .radar .rs-discovery-bio { width: 37%; white-space: pre-line; }
+.radar .rs-discovery-bio-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.radar .rs-discovery-bio-heading .seg { flex-wrap: nowrap; border-radius: 6px; }
+.radar .rs-discovery-bio-heading .seg button { min-height: 24px; padding: 2px 8px; font-size: .72rem; }
+.radar .rs-discovery-bio-heading .seg button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
 .radar .rs-discovery-saved { color: #176747; font-size: .74rem; font-weight: 700; white-space: nowrap; }
 .radar .rs-discovery-sort {
   border: 0;

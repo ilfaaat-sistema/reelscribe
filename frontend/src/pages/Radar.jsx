@@ -27,6 +27,7 @@ export default function Radar() {
   const [sourcesKey, setSourcesKey] = useState(0)
 
   const tabParam = searchParams.get('tab')
+  const donor = searchParams.get('donor')?.trim().toLowerCase() || undefined
   const tab = TABS.some(([id]) => id === tabParam)
     ? tabParam
     : LEGACY_KEYS.some(k => searchParams.has(k))
@@ -70,7 +71,7 @@ export default function Radar() {
       {tab === 'feed' && <Feed refreshKey={refreshKey} />}
       {tab === 'sources' && <Sources refreshKey={refreshKey} onChanged={onSourcesChanged} />}
       {tab === 'oneoff' && <OneOff />}
-      {tab === 'discovery' && <Discovery onSourcesChanged={onSourcesChanged} />}
+      {tab === 'discovery' && <Discovery key={donor} donor={donor} onSourcesChanged={onSourcesChanged} />}
     </div>
   )
 }

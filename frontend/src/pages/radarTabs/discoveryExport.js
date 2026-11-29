@@ -29,7 +29,7 @@ export function instagramUrl(value) {
 export async function downloadDiscovery(snapshot) {
   const { utils, writeFile } = await import('xlsx')
   const values = [
-    ['Ник', 'Имя', 'Описание', 'Подписчики', 'Подписки', 'Публикации', 'Доступ', 'Данные профиля', 'Профиль', 'Рилс', 'Дата рилса', 'Источник статистики', 'Дата статистики'],
+    ['Ник', 'Имя', 'Описание', 'Подписчики', 'Подписки', 'Публикации', 'Доступ', 'Данные профиля', 'Профиль', 'Рилс', 'Дата рилса', 'Источник статистики', 'Дата статистики', 'Описание на русском'],
     ...snapshot.rows.map(row => [
       row.username,
       row.name,
@@ -44,12 +44,13 @@ export async function downloadDiscovery(snapshot) {
       row.reel_date,
       row.profile_source,
       row.profile_checked_at,
+      row.bio_ru,
     ]),
   ]
   // aoa_to_sheet сохраняет строки как текст, включая значения, начинающиеся с =, +, - и @.
   const authors = utils.aoa_to_sheet(values)
   authors['!autofilter'] = { ref: authors['!ref'] }
-  authors['!cols'] = [24, 28, 55, 16, 14, 16, 13, 22, 44, 44, 16, 30, 25].map(wch => ({ wch }))
+  authors['!cols'] = [24, 28, 55, 16, 14, 16, 13, 22, 44, 44, 16, 30, 25, 55].map(wch => ({ wch }))
   values.slice(1).forEach((row, index) => {
     for (const column of [8, 9]) {
       if (row[column]) {
