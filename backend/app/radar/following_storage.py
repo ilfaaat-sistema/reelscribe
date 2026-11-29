@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 from pydantic import ValidationError
 
-from app.radar.following_discovery import DiscoveryError, Snapshot, normalize_input
+from app.radar.following_discovery import DiscoveryError, Snapshot, normalize_input, snapshot_username
 
 DEFAULT_BUCKET = "reelscribe-discovery"
 BUCKET_ENV = "FOLLOWING_DISCOVERY_STORAGE_BUCKET"
@@ -62,6 +62,33 @@ class StorageReader:
             follow_redirects=False,
         )
 
+    def list_snapshots(self) -> list[str]:
+        usernames: set[str] = set()
+        page_size = 100
+        offset = 0
+        while True:
+            try:
+                response = self.client.post(f"list/{self.bucket}", json={
+                    "prefix": "snapshots",
+                    "limit": page_size,
+                    "offset": offset,
+                    "sortBy": {"column": "name", "order": "asc"},
+                })
+                response.raise_for_status()
+                entries = response.json()
+            except (httpx.HTTPError, ValueError):
+                raise DiscoveryError(503, _UNAVAILABLE) from None
+            if not isinstance(entries, list) or len(entries) > page_size:
+                raise DiscoveryError(503, _UNAVAILABLE)
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("id"):
+                    username = snapshot_username(entry.get("name"))
+                    if username:
+                        usernames.add(username)
+            if len(entries) < page_size:
+                return sorted(usernames)
+            offset += page_size
+
     def read(self, username: str) -> Snapshot | None:
         if normalize_input(username) != username:
             raise DiscoveryError(400, "Имя донора облачного снимка должно быть нормализовано.")
@@ -88,7 +115,7 @@ class StorageReader:
         raise DiscoveryError(503, _UNAVAILABLE)
 
 
-def read_snapshot(username: str) -> Snapshot | None:
+def _configured_reader() -> StorageReader | None:
     bucket = os.environ.get(BUCKET_ENV, "").strip()
     if not bucket and os.environ.get("VERCEL") == "1":
         bucket = DEFAULT_BUCKET
@@ -96,6 +123,20 @@ def read_snapshot(username: str) -> Snapshot | None:
         return None
     from app.core.config import settings
 
-    storage = StorageReader(bucket, storage_project_url(), settings.supabase_service_role_key.strip())
+    return StorageReader(bucket, storage_project_url(), settings.supabase_service_role_key.strip())
+
+
+def list_snapshots() -> list[str]:
+    storage = _configured_reader()
+    if storage is None:
+        return []
+    with storage.client:
+        return storage.list_snapshots()
+
+
+def read_snapshot(username: str) -> Snapshot | None:
+    storage = _configured_reader()
+    if storage is None:
+        return None
     with storage.client:
         return storage.read(username)

@@ -1,5 +1,8 @@
 .radar .card.rs-discovery { padding: 0; }
 .radar .rs-discovery-panel { padding: 20px; }
+.radar .rs-discovery-list-picker { margin-bottom: 16px; }
+.radar .rs-discovery-list-picker select { width: min(100%, 320px); }
+.radar .rs-discovery-list-picker .btn { margin-left: 8px; }
 .radar .rs-discovery-label {
   display: block;
   margin-bottom: 6px;
