@@ -1,9 +1,10 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { getSavedDiscoveryLists } from '../api/radar'
 import Feed from './radarTabs/Feed'
 import Sources from './radarTabs/Sources'
 import OneOff from './radarTabs/OneOff'
-import Discovery from './radarTabs/Discovery'
+import Discovery, { DEFAULT_USERNAME } from './radarTabs/Discovery'
 import RefreshBar from './radarTabs/RefreshBar'
 import './radar.css'
 import './radar-scout.css'
@@ -25,6 +26,9 @@ export default function Radar() {
   // sourcesKey — «набор источников изменился» (RefreshBar перечитывает оценку)
   const [refreshKey, setRefreshKey] = useState(0)
   const [sourcesKey, setSourcesKey] = useState(0)
+  const [savedLists, setSavedLists] = useState([])
+  const [savedListsError, setSavedListsError] = useState(false)
+  const [listsAttempt, setListsAttempt] = useState(0)
 
   const tabParam = searchParams.get('tab')
   const donor = searchParams.get('donor')?.trim().toLowerCase() || undefined
@@ -41,6 +45,28 @@ export default function Radar() {
 
   const onRefreshDone = useCallback(() => setRefreshKey(k => k + 1), [])
   const onSourcesChanged = useCallback(() => setSourcesKey(k => k + 1), [])
+
+  useEffect(() => {
+    if (tab !== 'discovery') return
+    const controller = new AbortController()
+    getSavedDiscoveryLists(controller.signal)
+      .then(usernames => {
+        if (controller.signal.aborted) return
+        setSavedLists(usernames)
+        setSavedListsError(false)
+      })
+      .catch(() => { if (!controller.signal.aborted) setSavedListsError(true) })
+    return () => controller.abort()
+  }, [tab, listsAttempt])
+
+  const openSavedList = username => {
+    if (username === (donor || DEFAULT_USERNAME)) return
+    setSearchParams({ tab: 'discovery', donor: username })
+  }
+
+  const rememberSavedList = useCallback(username => {
+    setSavedLists(previous => previous.includes(username) ? previous : [...previous, username].sort())
+  }, [])
 
   return (
     <div className={tab === 'oneoff' ? 'radar' : 'radar rs-wide-page'}>
@@ -71,7 +97,16 @@ export default function Radar() {
       {tab === 'feed' && <Feed refreshKey={refreshKey} />}
       {tab === 'sources' && <Sources refreshKey={refreshKey} onChanged={onSourcesChanged} />}
       {tab === 'oneoff' && <OneOff />}
-      {tab === 'discovery' && <Discovery key={donor} donor={donor} onSourcesChanged={onSourcesChanged} />}
+      {tab === 'discovery' && <Discovery
+        key={donor}
+        donor={donor}
+        savedLists={savedLists}
+        savedListsError={savedListsError}
+        onRetrySavedLists={() => setListsAttempt(attempt => attempt + 1)}
+        onOpenSavedList={openSavedList}
+        onSavedList={rememberSavedList}
+        onSourcesChanged={onSourcesChanged}
+      />}
     </div>
   )
 }

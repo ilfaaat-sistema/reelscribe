@@ -152,6 +152,8 @@ export const getSources = signal => req('/sources', { signal })
 // POST /sources — добавить источники одной строкой («@ник, ссылка на профиль»)
 export const addSources = input => req('/sources', postJson({ input }))
 
+export const getSavedDiscoveryLists = signal => req('/discovery', { signal })
+
 export const getDiscovery = (username, signal) =>
   req(`/discovery/${encodeURIComponent(username)}`, { signal })
 

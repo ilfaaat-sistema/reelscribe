@@ -56,6 +56,36 @@ def _transport(monkeypatch, handler):
     monkeypatch.setattr(storage.httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(handler), **kwargs))
 
 
+def test_saved_lists_only_expose_canonical_snapshots(target, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+
+    def list_objects(request):
+        assert request.method == "POST"
+        assert request.url.path == f"/storage/v1/object/list/{_BUCKET}"
+        assert json.loads(request.content)["prefix"] == "snapshots"
+        return httpx.Response(200, json=[
+            {"id": "1", "name": "ilia.paliy.json"},
+            {"id": None, "name": "folder.json"},
+            {"id": "2", "name": "alex_magnier.json"},
+            {"id": "3", "name": ".internal.json"},
+        ])
+
+    _transport(monkeypatch, list_objects)
+    response = _client().get(_ROUTE)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == ["alex_magnier", "ilia.paliy"]
+
+
+def test_local_saved_lists_ignore_unrelated_json(target, monkeypatch):
+    monkeypatch.setenv("FOLLOWING_DISCOVERY_DIR", str(target))
+    (target / "donor.json").write_bytes(_payload())
+    (target / "summary.json").write_text("{}")
+    response = _client().get(_ROUTE)
+    assert response.status_code == 200
+    assert response.json() == ["donor"]
+
+
 def test_vercel_get_and_post_read_private_object_fresh_without_starting(target, monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setenv("FOLLOWING_DISCOVERY_LOCAL_START", "1")

@@ -270,6 +270,42 @@ def _store() -> Store | None:
     return Store(Path(directory).expanduser()) if directory else None
 
 
+def snapshot_username(filename: object) -> str | None:
+    if not isinstance(filename, str) or not filename.endswith(".json"):
+        return None
+    username = filename.removesuffix(".json")
+    if _username(username) == username and username not in _RESERVED_PATHS:
+        return username
+    return None
+
+
+def list_saved() -> list[str]:
+    from app.radar.following_storage import list_snapshots
+
+    store = _store()
+    if store is None:
+        return list_snapshots()
+    try:
+        paths = list(store.directory.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise DiscoveryError(503, "Каталог сохранённых списков временно недоступен.") from None
+    saved = []
+    for path in paths:
+        username = snapshot_username(path.name)
+        if not username or not path.is_file() or path.is_symlink():
+            continue
+        try:
+            snapshot = store.snapshot(username)
+        except DiscoveryError:
+            continue
+        if snapshot and (snapshot.status in ("complete", "partial") or
+                         (snapshot.status == "running" and snapshot.rows)):
+            saved.append(username)
+    return sorted(saved)
+
+
 def _cloud_snapshot(username: str) -> Snapshot | None:
     from app.radar.following_storage import read_snapshot
 

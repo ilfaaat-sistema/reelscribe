@@ -5,7 +5,7 @@ import { fmtDate } from './format'
 import { DISCOVERY_STATUS_LABELS, PROFILE_STATUS_LABELS, downloadDiscovery, instagramUrl, profileUrl } from './discoveryExport'
 import './discovery.css'
 
-const DEFAULT_USERNAME = 'alex_magnier'
+export const DEFAULT_USERNAME = 'alex_magnier'
 const POLL_DELAY_MS = 5000
 const METRICS = [
   ['followers', 'Подписчики'],
@@ -127,7 +127,10 @@ function DiscoveryTable({ rows, sort, onSort, selected, saved, adding, onSelect,
   )
 }
 
-export default function Discovery({ donor = DEFAULT_USERNAME, onSourcesChanged }) {
+export default function Discovery({
+  donor = DEFAULT_USERNAME, savedLists, savedListsError, onRetrySavedLists, onOpenSavedList,
+  onSavedList, onSourcesChanged,
+}) {
   const [input, setInput] = useState(`@${donor}`)
   const [snapshot, setSnapshot] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -149,6 +152,13 @@ export default function Discovery({ donor = DEFAULT_USERNAME, onSourcesChanged }
   const [addMessage, setAddMessage] = useState(null)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState(null)
+  const activeUsername = snapshot?.username || donor
+
+  useEffect(() => {
+    if (snapshot?.status === 'complete' || snapshot?.status === 'partial') {
+      onSavedList(snapshot.username)
+    }
+  }, [snapshot?.status, snapshot?.username, onSavedList])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -215,6 +225,10 @@ export default function Discovery({ donor = DEFAULT_USERNAME, onSourcesChanged }
     setSearchError(null)
     try {
       const result = await searchDiscovery(input.trim())
+      if (result.username !== donor) {
+        onOpenSavedList(result.username)
+        return
+      }
       setSnapshot(result)
       setInput(`@${result.username}`)
       setLoadError(null)
@@ -301,6 +315,22 @@ export default function Discovery({ donor = DEFAULT_USERNAME, onSourcesChanged }
     <div className="wrap rs-wide">
       <section className="card rs-discovery" aria-label="Поиск авторов по подпискам">
         <div className="rs-discovery-panel">
+          <div className="rs-discovery-list-picker">
+            <label className="rs-discovery-label" htmlFor="rs-discovery-saved-list">Сохранённые списки</label>
+            <select
+              id="rs-discovery-saved-list"
+              className="rs-add-input"
+              value={activeUsername}
+              disabled={searching || adding}
+              onChange={event => onOpenSavedList(event.target.value)}
+            >
+              {!savedLists.includes(activeUsername) && <option value={activeUsername}>@{activeUsername}</option>}
+              {savedLists.map(username => <option key={username} value={username}>@{username}</option>)}
+            </select>
+            {savedListsError && (
+              <button className="btn btn-ghost" type="button" onClick={onRetrySavedLists}>Обновить списки</button>
+            )}
+          </div>
           <label className="rs-discovery-label" htmlFor="rs-discovery-profile">Профиль Instagram, чьи подписки нужно посмотреть</label>
           <form className="rs-add" onSubmit={search}>
             <input

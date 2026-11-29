@@ -51,6 +51,15 @@ def _local_request(request: Request, *, require_origin: bool) -> bool:
     return origin in allowed and bool(_LOCAL_ORIGIN.fullmatch(origin)) and urlsplit(origin).netloc == host
 
 
+@router.get("")
+def list_discovery(response: Response) -> list[str]:
+    response.headers.update(_NO_CACHE)
+    try:
+        return discovery.list_saved()
+    except discovery.DiscoveryError as exc:
+        raise HTTPException(exc.status, exc.message, headers=_NO_CACHE) from None
+
+
 @router.get("/{username}", response_model=discovery.Snapshot)
 def get_discovery(username: str, request: Request, response: Response) -> discovery.Snapshot:
     response.headers.update(_NO_CACHE)
