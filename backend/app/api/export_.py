@@ -10,6 +10,7 @@ import openpyxl
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 
+from app.api.reel_sources import SourceScope, filter_sources, source_embed
 from app.core.db import get_db
 
 router = APIRouter(tags=["export"])
@@ -57,18 +58,16 @@ def _fetch(
     q: Optional[str] = None,
     sort: str = 'created_at',
     desc: bool = True,
+    source_scope: SourceScope | None = None,
 ) -> list[dict]:
+    from app.api.reels import _SORT_MAP, _search_reel_ids
+
     db = get_db()
-    # account/folder применяются только в ветке без явных ids — тем же приёмом !inner,
-    # что и в /api/reels (ID-lookup не годится: тысячи uuid не влезут в URL).
-    if not ids and (account or folder):
-        sources_part = 'reel_sources!inner(account, kind, name)'
-    else:
-        sources_part = 'reel_sources(account, kind, name)'
+    # Явный список рилсов сохраняет все метки источников.
+    sources_part = source_embed(None, None, None) if ids else source_embed(source_scope, account, folder)
     query = db.table('reels').select(
         f'*, transcripts(text, text_ru, status, language), reel_notes(note), {sources_part}'
     )
-    from app.api.reels import _SORT_MAP
     query = query.order(_SORT_MAP.get(sort, 'created_at'), desc=desc, nullsfirst=False)
     if ids:
         query = query.in_('id', [str(i) for i in ids])
@@ -81,10 +80,15 @@ def _fetch(
             query = query.in_('id', reel_ids)
         if author:
             query = query.eq('author_handle', author)
-        if account:
-            query = query.eq('reel_sources.account', account)
-        if folder:
-            query = query.eq('reel_sources.name', folder.strip())
+        query = filter_sources(query, source_scope, account, folder)
+        if source_scope == 'personal':
+            query = query.order('id')
+            if q:
+                match_ids = _search_reel_ids(db, q)
+                if not match_ids:
+                    return []
+                query = query.in_('id', list(match_ids))
+                q = None
         if min_views is not None:
             query = query.gte('views', min_views)
         if min_er is not None:
@@ -184,6 +188,7 @@ async def export_reels(
     author: Optional[str] = Query(None),
     account: Optional[str] = Query(None),
     folder: Optional[str] = Query(None),
+    source_scope: Annotated[SourceScope | None, Query()] = None,
     min_views: Optional[int] = Query(None),
     min_er: Optional[float] = Query(None),
     sort: Annotated[str, Query()] = "created_at",
@@ -195,6 +200,7 @@ async def export_reels(
         min_views=min_views, min_er=min_er,
         filt=filter, q=q,
         sort=sort, desc=direction.lower() != 'asc',
+        source_scope=source_scope,
     )
 
     if format == 'csv':
