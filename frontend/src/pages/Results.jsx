@@ -6,6 +6,8 @@ import ReelDrawer from '../components/ReelDrawer'
 import ExportModal from '../components/ExportModal'
 import ReelGrid from '../components/ReelGrid'
 
+const PERSONAL_ACCOUNTS = new Set(['ilfaaat_sistema', 'neyro_set7'])
+
 function StatusPill({ status }) {
   if (status === 'done') return <span className="pill p-done">✓ готово</span>
   if (status === 'failed') return <span className="pill p-fail">✗ ошибка</span>
@@ -262,7 +264,11 @@ function ReaderView({ reels, onOpen }) {
 export default function Results() {
   const { sessionId } = useParams()
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const account = searchParams.get('account') || ''
+  const folder = searchParams.get('folder') || ''
+  const requestedScope = searchParams.get('source_scope')
+  const isPersonal = !sessionId && (requestedScope === 'personal' || (!requestedScope && !account && !folder))
   const [mode, setMode] = useState('table')   // таблица — основной режим работы
   const [chip, setChip] = useState('all')
   const [search, setSearch] = useState('')
@@ -276,7 +282,7 @@ export default function Results() {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [showFilt, setShowFilt] = useState(() => Boolean(searchParams.get('account') || searchParams.get('folder')))
+  const [showFilt, setShowFilt] = useState(() => Boolean(account || folder))
   const [showCols, setShowCols] = useState(false)
   const [cols, setCols] = useState(COLS.map(c => c.key))
   const [selected, setSelected] = useState([])
@@ -286,8 +292,6 @@ export default function Results() {
     author: '',
     min_views: '',
     min_er: '',
-    account: searchParams.get('account') || '',
-    folder: searchParams.get('folder') || '',
   })
   const [sources, setSources] = useState([])
   const [dragSrc, setDragSrc] = useState(null)
@@ -325,18 +329,36 @@ export default function Results() {
     getSources().then(r => setSources(r?.items || [])).catch(() => {})
   }, [])
 
+  useEffect(() => {
+    if (account || folder) setShowFilt(true)
+  }, [account, folder])
+
+  useEffect(() => { setSelected([]) }, [isPersonal, sessionId])
+
+  const visibleSources = useMemo(() => isPersonal
+    ? sources.filter(s => PERSONAL_ACCOUNTS.has(s.account) && (
+      s.kind === 'folder' || (s.kind === 'direct' && s.name === 'Директ')
+    ))
+    : sources, [sources, isPersonal])
+
   const accountOptions = useMemo(
-    () => [...new Set(sources.map(s => s.account))].sort((a, b) => a.localeCompare(b, 'ru')),
-    [sources]
+    () => [...new Set(visibleSources.map(s => s.account))].sort((a, b) => a.localeCompare(b, 'ru')),
+    [visibleSources]
   )
   const folderOptions = useMemo(() => {
     // Включаем и kind==='direct' («Директ»), не только папки: иначе селект «Папка» не может
     // показать значение, применённое кликом по «Директ» из блока источников (folder=Директ),
     // и виснет на «Все», хотя фильтр реально работает.
-    const pool = filters.account ? sources.filter(s => s.account === filters.account) : sources
+    const pool = account ? visibleSources.filter(s => s.account === account) : visibleSources
     return [...new Set(pool.filter(s => s.kind === 'folder' || s.kind === 'direct').map(s => s.name))]
       .sort((a, b) => a.localeCompare(b, 'ru'))
-  }, [sources, filters.account])
+  }, [visibleSources, account])
+
+  const sourceQuery = useMemo(() => ({
+    source_scope: isPersonal ? 'personal' : undefined,
+    account: account || undefined,
+    folder: folder || undefined,
+  }), [isPersonal, account, folder])
 
   const load = useCallback(async (opts = {}) => {
     const { pageNum = 1, append = false, silent = false, limit } = opts
@@ -348,6 +370,7 @@ export default function Results() {
     try {
       const params = {
         session: sessionId,
+        ...sourceQuery,
         sort: sortKey,
         dir: sortDesc ? 'desc' : 'asc',
         page: pageNum,
@@ -360,8 +383,6 @@ export default function Results() {
       if (filters.author) params.author = filters.author
       if (filters.min_views) params.min_views = filters.min_views
       if (filters.min_er) params.min_er = filters.min_er
-      if (filters.account) params.account = filters.account
-      if (filters.folder) params.folder = filters.folder
       const { items, total: t } = await getReels(params, controller.signal)
       if (controller.signal.aborted) return
       setTotal(t)
@@ -374,7 +395,7 @@ export default function Results() {
     }
     if (!silent && !append) setLoading(false)
     if (append) setLoadingMore(false)
-  }, [sessionId, chip, sortKey, sortDesc, search, filters])
+  }, [sessionId, chip, sortKey, sortDesc, search, filters, sourceQuery])
 
   useEffect(() => { load({ pageNum: 1 }) }, [load])
 
@@ -446,6 +467,30 @@ export default function Results() {
     else { setSortKey(key); setSortDesc(true) }
   }
 
+  function updateSourceFilters(nextAccount, nextFolder) {
+    setSearchParams(params => {
+      const next = new URLSearchParams(params)
+      if (!sessionId) next.set('source_scope', isPersonal ? 'personal' : 'all')
+      if (nextAccount) next.set('account', nextAccount)
+      else next.delete('account')
+      if (nextFolder) next.set('folder', nextFolder)
+      else next.delete('folder')
+      return next
+    }, { replace: true })
+  }
+
+  function switchSourceScope(personal) {
+    if (isPersonal === personal) return
+    setSearchParams(params => {
+      const next = new URLSearchParams(params)
+      next.delete('account')
+      next.delete('folder')
+      if (personal) next.delete('source_scope')
+      else next.set('source_scope', 'all')
+      return next
+    })
+  }
+
   function toggleSelect(id) {
     setSelected(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
   }
@@ -468,7 +513,7 @@ export default function Results() {
 
   const visibleCols = COLS.filter(c => cols.includes(c.key))
     .sort((a, b) => cols.indexOf(a.key) - cols.indexOf(b.key))
-  const hasFilters = Object.values(filters).some(value => value !== '')
+  const hasFilters = Boolean(account || folder) || Object.values(filters).some(value => value !== '')
   const allSelected = reels.length > 0 && reels.every(r => selected.includes(r.id))
 
   return (
@@ -492,6 +537,12 @@ export default function Results() {
               : (doneCount < reels.length ? ` · готово ${doneCount}` : ' · всё готово ✓')}
           </span>
         </span>
+        {!sessionId && (
+          <div className="toggle" role="group" aria-label="Источники выдачи">
+            <button type="button" className={isPersonal ? 'on' : ''} aria-pressed={isPersonal} onClick={() => switchSourceScope(true)}>Мои коллекции</button>
+            <button type="button" className={isPersonal ? '' : 'on'} aria-pressed={!isPersonal} onClick={() => switchSourceScope(false)}>Вся база</button>
+          </div>
+        )}
         <div className="spacer" />
         <div className="toggle results-modes" aria-label="Режим просмотра">
           {[['analytics', '📊 Аналитика'], ['table', '☰ Таблица'], ['grid', '▦ Сетка'], ['reading', '📖 Чтение']].map(([m, l]) => (
@@ -561,15 +612,15 @@ export default function Results() {
           <input placeholder="@handle" value={filters.author} onChange={e => setFilters(f => ({ ...f, author: e.target.value }))} />
         </div>
         <div className="fgroup">
-          <label>Учётка</label>
-          <select value={filters.account} onChange={e => setFilters(f => ({ ...f, account: e.target.value, folder: '' }))}>
-            <option value="">Все</option>
+          <label htmlFor="results-account">Учётка</label>
+          <select id="results-account" value={account} onChange={e => updateSourceFilters(e.target.value, '')}>
+            <option value="">{isPersonal ? 'Обе учётки' : 'Все'}</option>
             {accountOptions.map(a => <option key={a} value={a}>{a}</option>)}
           </select>
         </div>
         <div className="fgroup">
-          <label>Папка</label>
-          <select value={filters.folder} onChange={e => setFilters(f => ({ ...f, folder: e.target.value }))}>
+          <label htmlFor="results-folder">Папка</label>
+          <select id="results-folder" value={folder} onChange={e => updateSourceFilters(account, e.target.value)}>
             <option value="">Все</option>
             {folderOptions.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
@@ -603,7 +654,10 @@ export default function Results() {
             По убыванию
           </label>
         </div>
-        <button className="btn sm ghost" onClick={() => setFilters({ author: '', min_views: '', min_er: '', account: '', folder: '' })}>
+        <button className="btn sm ghost" onClick={() => {
+          setFilters({ author: '', min_views: '', min_er: '' })
+          if (account || folder) updateSourceFilters('', '')
+        }}>
           Сбросить
         </button>
       </div>
@@ -738,13 +792,12 @@ export default function Results() {
           selected={selected}
           query={{
             session: sessionId,
+            ...sourceQuery,
             q: search || undefined,
             filter: chip !== 'all' ? chip : undefined,
             author: filters.author || undefined,
             min_views: filters.min_views || undefined,
             min_er: filters.min_er || undefined,
-            account: filters.account || undefined,
-            folder: filters.folder || undefined,
             sort: sortKey,
             dir: sortDesc ? 'desc' : 'asc',
           }}

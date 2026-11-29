@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.api.reel_sources import SourceScope, filter_sources, source_embed
 from app.core.db import get_db
 from app.models.schemas import (
     NoteUpdate,
@@ -106,6 +107,7 @@ async def list_reels(
     author: Optional[str] = Query(None),
     account: Optional[str] = Query(None),
     folder: Optional[str] = Query(None),
+    source_scope: Annotated[SourceScope | None, Query()] = None,
     sort: Annotated[str, Query()] = "created_at",
     direction: Annotated[str, Query(alias="dir")] = "desc",
     min_views: Optional[int] = Query(None),
@@ -124,22 +126,14 @@ async def list_reels(
         transcripts_part = 'transcripts!inner(status, text, text_ru, language)'
     else:
         transcripts_part = 'transcripts(status, text, text_ru, language)'
-    # account/folder — тот же приём: !inner на reel_sources, чтобы отфильтровать
-    # родительские строки прямо на стороне PostgREST (без ID-lookup, id тысячи).
-    if account or folder:
-        sources_part = 'reel_sources!inner(account, kind, name)'
-    else:
-        sources_part = 'reel_sources(account, kind, name)'
+    sources_part = source_embed(source_scope, account, folder)
     select = f'*, {transcripts_part}, {sources_part}'
     query = db.table('reels').select(select, count='exact')
     if filter == 'done':
         query = query.eq('transcripts.status', 'done')
     elif filter == 'failed':
         query = query.eq('transcripts.status', 'failed')
-    if account:
-        query = query.eq('reel_sources.account', account)
-    if folder:
-        query = query.eq('reel_sources.name', folder.strip())
+    query = filter_sources(query, source_scope, account, folder)
 
     if session:
         job_rows = db.table('jobs').select('reel_id').eq('session_id', str(session)).execute()
@@ -171,11 +165,10 @@ async def list_reels(
 
     col = _SORT_MAP.get(sort, 'created_at')
     desc = direction.lower() != 'asc'
-    query = (
-        query
-        .order(col, desc=desc, nullsfirst=False)
-        .range((page - 1) * limit, page * limit - 1)
-    )
+    query = query.order(col, desc=desc, nullsfirst=False)
+    if source_scope == 'personal':
+        query = query.order('id')
+    query = query.range((page - 1) * limit, page * limit - 1)
 
     rows = query.execute()
 
