@@ -3,14 +3,13 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { addTrackedReelsAuthor, getTrackedReels, removeTrackedReelsAuthor } from '../api/radar'
 import { thumbUrl } from '../api/client'
 import InstagramPlayer, { InstagramMedia } from '../components/InstagramPlayer'
-import { canEmbedInstagram } from '../lib/utils'
+import { canEmbedInstagram, formatFollowerPercent } from '../lib/utils'
 import useReelThumbnail from '../hooks/useReelThumbnail'
 import './carousels.css'
 import './tracked-reels.css'
 
 const PAGE_SIZE = 24
 const number = new Intl.NumberFormat('ru-RU')
-const ratioNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
 const dates = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', year: 'numeric',
 })
@@ -42,17 +41,11 @@ const count = value => value == null ? '—' : number.format(value)
 const date = (value, formatter = dates) =>
   value && Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) : '—'
 
-function formatFollowerRatio(followers, reactions) {
-  if (!Number.isFinite(followers) || followers < 0 || !Number.isFinite(reactions) || reactions <= 0) return '—'
-  const ratio = followers / reactions
-  return ratio > 0 && ratio < 0.01 ? '<0,01' : ratioNumber.format(ratio)
-}
-
 function FollowerRatios({ item, id }) {
   return (
     <span className="tracked-reel-follower-ratios" id={id}>
-      <span><span>Подписчиков на 1 лайк</span> <b>{formatFollowerRatio(item.followers, item.likes)}</b></span>
-      <span><span>Подписчиков на 1 комментарий</span> <b>{formatFollowerRatio(item.followers, item.comments)}</b></span>
+      <span><span>Лайки / подписчики</span> <b>{formatFollowerPercent(item.likes, item.followers)}</b></span>
+      <span><span>Комментарии / подписчики</span> <b>{formatFollowerPercent(item.comments, item.followers)}</b></span>
     </span>
   )
 }
