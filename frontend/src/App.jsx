@@ -10,6 +10,7 @@ import TrackedReels from './pages/TrackedReels'
 import Carousels from './pages/Carousels'
 import SelectedCarousels from './pages/SelectedCarousels'
 import ChatBubble from './components/ChatBubble'
+import WatchOverview from './pages/WatchOverview'
 
 // Память последней позиции в каждом разделе. Основное хранилище — sessionStorage
 // (ключи rs:last:parser / rs:last:radar), резерв на случай недоступности (приватный
@@ -41,7 +42,8 @@ function Header() {
   const navigate = useNavigate()
   const location = useLocation()
   const { pathname } = location
-  const section = pathname.startsWith('/radar/carousels') ? 'carousels' : pathname.startsWith('/radar') ? 'radar' : 'parser'
+  const watch = pathname === '/watch' || pathname === '/watch/'
+  const section = watch ? null : pathname.startsWith('/radar/carousels') ? 'carousels' : pathname.startsWith('/radar') ? 'radar' : 'parser'
   const view = pathname.startsWith('/results')
     ? 'results'
     : pathname.startsWith('/processing')
@@ -51,7 +53,7 @@ function Header() {
         : 'import'
 
   useEffect(() => {
-    saveLastPath(section, pathname + location.search)
+    if (section) saveLastPath(section, pathname + location.search)
   }, [section, pathname, location.search])
 
   const goToSection = (target) => {
@@ -97,7 +99,7 @@ function Header() {
     <header className={floating ? 'app-header-floating' : undefined}>
       {floating ? <div className="app-header-island">{primaryControls}</div> : primaryControls}
       <div className="spacer" />
-      {view !== 'results' && view !== 'radar' && (
+      {!watch && view !== 'results' && view !== 'radar' && (
         <div className="stepper">
           <div className={`step ${view === 'import' ? 'on' : 'done'}`}>
             <b>{view === 'import' ? '1' : '✓'}</b>Импорт
@@ -135,6 +137,7 @@ export default function App() {
       <Header />
       <Routes>
         <Route path="/" element={<Import />} />
+        <Route path="/watch" element={<WatchOverview />} />
         <Route path="/history" element={<History />} />
         <Route path="/errors" element={<Errors />} />
         <Route path="/errors/:sessionId" element={<Errors />} />

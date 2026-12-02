@@ -12,6 +12,7 @@
   // currentScript доступен только синхронно на этом шаге — сохраняем сразу,
   // до любых асинхронных веток (ожидание DOMContentLoaded и т.п.).
   var scriptEl = document.currentScript;
+  var panelOrigin = scriptEl && scriptEl.src ? new URL(scriptEl.src).origin : null;
   var forcedApp = (scriptEl && scriptEl.dataset && scriptEl.dataset.app) || null;
 
   // Единый список приложений — единственное место правки ссылок.
@@ -33,7 +34,8 @@
     'font-size:12.5px;line-height:1;background:var(--ab-bg,#eaeaea);' +
     'border-bottom:1px solid var(--ab-border,rgba(0,0,0,.08));color:var(--ab-text,rgba(0,0,0,.6));' +
     'transition:background-color .15s ease,border-color .15s ease,color .15s ease;overflow:hidden;}' +
-    '.label{flex:0 0 auto;opacity:.65;white-space:nowrap;}' +
+    '.label{flex:0 0 auto;padding:4px 7px;border-radius:6px;color:inherit;text-decoration:none;font-weight:600;white-space:nowrap;}' +
+    '.label:hover,.label[aria-current="page"]{color:var(--ab-text-hover);background:var(--ab-item-hover-bg);}' +
     '.items{display:flex;align-items:center;gap:4px;flex:1;min-width:0;height:100%;' +
     'overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none;-ms-overflow-style:none;}' +
     '.items::-webkit-scrollbar{display:none;}' +
@@ -41,7 +43,7 @@
     'text-decoration:none;color:inherit;transition:color .15s ease,background-color .15s ease;cursor:pointer;}' +
     'a.item:hover{color:var(--ab-text-hover);background:var(--ab-item-hover-bg);}' +
     '.item.current{font-weight:600;color:var(--ab-current-color);background:var(--ab-current-bg);cursor:default;}' +
-    '@media(max-width:640px){.label{display:none;}}';
+    '@media(max-width:640px){.bar{gap:4px;padding:0 5px;}}';
 
   function localPortStartsWith(prefix) {
     var host = location.hostname;
@@ -53,6 +55,7 @@
     var host = location.hostname;
     var path = location.pathname;
     if (host.indexOf('reelscribe') !== -1 || localPortStartsWith('524')) {
+      if (isWatchPage()) return null;
       return path.indexOf('/radar') === 0 ? 'reels-radar' : 'reels-parser';
     }
     if (host.indexOf('chertogi') !== -1 || localPortStartsWith('525')) {
@@ -62,6 +65,15 @@
       return path.indexOf('/parser') === 0 ? 'yt-parser' : 'yt-radar';
     }
     return null;
+  }
+
+  function ownWatchPath() {
+    return panelOrigin === location.origin && (location.hostname === 'localhost' || location.hostname === '127.0.0.1' ||
+      /^reelscribe-ai(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(location.hostname));
+  }
+
+  function isWatchPage() {
+    return ownWatchPath() && /^\/watch\/?$/.test(location.pathname);
   }
 
   function currentAppId() {
@@ -156,8 +168,9 @@
     var bar = document.createElement('div');
     bar.className = 'bar';
 
-    var label = document.createElement('span');
+    var label = document.createElement('a');
     label.className = 'label';
+    label.href = ownWatchPath() ? '/watch' : 'https://reelscribe-ai.vercel.app/watch';
     label.textContent = 'Мои сервисы';
 
     var items = document.createElement('div');
@@ -172,6 +185,8 @@
 
     function renderItems() {
       var curId = currentAppId();
+      if (isWatchPage()) label.setAttribute('aria-current', 'page');
+      else label.removeAttribute('aria-current');
       items.innerHTML = '';
       APPS.forEach(function (app) {
         var isCurrent = app.id === curId;
