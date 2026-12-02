@@ -214,6 +214,10 @@ th.grp-reach{color:var(--amber)}th.grp-auth{color:var(--mut)}
 .vcollapse{background:none;border:1px solid var(--line);border-radius:7px;color:var(--mut);padding:3px 9px;font-size:11.5px;cursor:pointer}
 .vcollapse:hover{color:var(--tx);border-color:var(--mut)}
 .vprev{border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.vpreview{position:relative}
+.vplay{position:absolute;inset:0;z-index:1;width:100%;height:100%;padding:0;border:0;background:transparent}
+.vplay:focus-visible{outline:2px solid var(--iris);outline-offset:-3px}
+.vprev .vlabel{pointer-events:none}
 .play-btn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.95);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 24px rgba(0,0,0,.45);z-index:1}
 .play-btn::after{content:"";border-left:17px solid var(--ink);border-top:10px solid transparent;border-bottom:10px solid transparent;margin-left:4px}
 .vlabel{position:absolute;bottom:0;left:0;right:0;padding:26px 16px 12px;color:#fff;font-size:12px;background:linear-gradient(transparent,rgba(0,0,0,.75));z-index:1}

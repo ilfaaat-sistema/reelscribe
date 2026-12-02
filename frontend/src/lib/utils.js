@@ -27,3 +27,5 @@ export function parseLinks(text) {
   }
   return { out, dup }
 }
+
+export const canEmbedInstagram = shortcode => /^[A-Za-z0-9_-]+$/.test(shortcode || '')

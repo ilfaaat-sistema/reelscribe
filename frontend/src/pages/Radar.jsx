@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { getSavedDiscoveryLists } from '../api/radar'
 import Feed from './radarTabs/Feed'
 import Sources from './radarTabs/Sources'
@@ -77,19 +77,22 @@ export default function Radar() {
         </div>
       </div>
 
-      <nav className="rs-tabs" role="tablist">
-        {TABS.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            className={`rs-tab${tab === id ? ' on' : ''}`}
-            aria-selected={tab === id}
-            onClick={() => goTab(id)}
-          >
-            {label}
-          </button>
-        ))}
+      <nav className="rs-tabs" aria-label="Разделы Радара">
+        <div className="rs-tab-group" role="tablist" aria-label="Вкладки Радара">
+          {TABS.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              className={`rs-tab${tab === id ? ' on' : ''}`}
+              aria-selected={tab === id}
+              onClick={() => goTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Link to="/radar/reels" className="rs-tab">Reels авторов</Link>
       </nav>
 
       {(tab === 'feed' || tab === 'sources') && <RefreshBar sourcesKey={sourcesKey} onDone={onRefreshDone} />}

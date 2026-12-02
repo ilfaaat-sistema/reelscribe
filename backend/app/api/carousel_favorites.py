@@ -35,8 +35,9 @@ def username_from_profile(value: str) -> str:
         username = value[1:]
     elif value.startswith('https://'):
         url = urlsplit(value)
-        if (url.hostname not in ('instagram.com', 'www.instagram.com') or url.username or url.password
-                or url.port is not None or url.fragment or not url.path.startswith('/')):
+        if (url.netloc.lower() not in ('instagram.com', 'www.instagram.com')
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                or url.fragment or not url.path.startswith('/')):
             raise ValueError('Нужна ссылка на профиль Instagram')
         username = url.path.strip('/')
         if '/' in username:
@@ -78,9 +79,9 @@ class AddFavorite(BaseModel):
     profile: str = Field(min_length=1, max_length=300)
 
 
-def _mutate(username, *, add):
+def mutate_author(username, *, add, store_factory, history_pending=False):
     with httpx.Client(timeout=30, follow_redirects=False) as client:
-        store = _store(client)
+        store = store_factory(client)
         for _ in range(4):
             state, sha = _load(store)
             authors = state['authors']
@@ -103,6 +104,8 @@ def _mutate(username, *, add):
                     row = {'username': username, 'active': True, 'status': 'pending',
                            'added_at': now.isoformat(), 'last_checked_at': None,
                            'next_check_at': None, 'error': None, 'checkpoint': {}, 'tracking_generation': uuid4().hex}
+                    if history_pending:
+                        row['history_status'] = 'pending'
                     authors.append(row)
             else:
                 if not row or not row.get('active', True):
@@ -124,7 +127,7 @@ def add_favorite(body: AddFavorite):
         username = username_from_profile(body.profile)
     except (ValueError, TypeError):
         raise HTTPException(422, 'Вставьте ссылку на профиль Instagram или @имя') from None
-    return _mutate(username, add=True)
+    return mutate_author(username, add=True, store_factory=_store)
 
 
 @router.delete('/{username}', status_code=204)
@@ -133,7 +136,7 @@ def remove_favorite(username: str):
         username = username_from_profile(username)
     except (ValueError, TypeError):
         raise HTTPException(422, 'Некорректное имя автора') from None
-    _mutate(username, add=False)
+    mutate_author(username, add=False, store_factory=_store)
     return Response(status_code=204)
 
 

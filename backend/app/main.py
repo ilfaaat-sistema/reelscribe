@@ -22,6 +22,7 @@ from app.api import (
     reels,
     sessions,
     thumb,
+    tracked_reels,
 )
 from app.core.config import settings
 
@@ -51,6 +52,7 @@ app.include_router(radar.router, prefix="/api")
 app.include_router(radar_discovery.router, prefix="/api")
 app.include_router(radar_intel.router, prefix="/api")
 app.include_router(radar_refresh.router, prefix="/api")
+app.include_router(tracked_reels.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(carousel_favorites.router, prefix="/api")
 app.include_router(carousels.router, prefix="/api")
