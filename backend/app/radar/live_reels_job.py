@@ -28,4 +28,5 @@ def reel_item(raw, username, _followers, collected_at, start, end):
 
 
 def run(store, client, **kwargs):
-    return live_carousel_job.run(store, client, media_fields=REEL_FIELDS, parse_item=reel_item, **kwargs)
+    return live_carousel_job.run(store, client, media_fields=REEL_FIELDS, parse_item=reel_item,
+                                 track_followers=True, **kwargs)

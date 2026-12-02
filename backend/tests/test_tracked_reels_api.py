@@ -65,7 +65,7 @@ def test_feed_filters_active_authors_sorts_before_pagination_and_projects_public
         'id': '3', 'username': alice['username'], 'timestamp': '2026-12-01T02:00:00Z',
         'shortcode': 'short', 'caption': None, 'permalink': 'https://www.instagram.com/reel/short/',
         'media_url': 'https://scontent.cdninstagram.com/clip.mp4?expires=123',
-        'thumbnail_url': None, 'views': 0, 'likes': 42, 'comments': None,
+        'thumbnail_url': None, 'views': 0, 'likes': 42, 'comments': None, 'followers': 34_058,
     }]
     assert [row['username'] for row in page['authors']] == [alice['username'], bob['username'], other['username']]
     assert page['authors'][0]['last_checked_at'] == '2026-12-02T12:00:00Z'
@@ -73,6 +73,28 @@ def test_feed_filters_active_authors_sorts_before_pagination_and_projects_public
     assert 'history_checkpoint' not in page['authors'][0]
     assert client.get(URL, params={'author': alice['username'], 'offset': 1}).json()['items'][0]['id'] == '1'
     assert client.get(URL, params={'author': inactive['username']}).json()['total'] == 0
+
+
+def test_followers_use_latest_author_count_for_every_reel_in_old_state(api):
+    client, reels, _ = api
+    first, second, third, fourth = reels.state['authors']
+    reels.state['authors'].append(dict(first, username='unknown'))
+    common = {'timestamp': '2026-12-02T00:00:00Z'}
+    reels.state['items'] = [
+        dict(common, id='1', username=first['username']),
+        dict(common, id='2', username=first['username'], followers=314),
+        dict(common, id='3', username=second['username']),
+        dict(common, id='4', username=third['username']),
+        dict(common, id='5', username=fourth['username']),
+        dict(common, id='6', username='unknown'),
+    ]
+    items = client.get(URL).json()['items']
+    assert [row['followers'] for row in items] == [34_058, 34_058, 1_091_936, 296_971, 5_380, None]
+
+    first.update(followers=35_000, followers_checked_at='2026-12-02T07:00:00Z')
+    second.update(followers=1_000_000, followers_checked_at='2026-12-02T06:08:28.000000+00:00')
+    items = client.get(URL).json()['items']
+    assert [row['followers'] for row in items] == [35_000, 35_000, 1_091_936, 296_971, 5_380, None]
 
 
 def test_add_remove_reactivate_preserves_history_and_keeps_carousels_separate(api):
