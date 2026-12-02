@@ -15,11 +15,11 @@ const collections = [
     image: '/watch/reels.webp',
   },
   {
-    title: 'Источники YouTube',
+    title: 'YouTube Радар · Новые видео',
     href: 'http://127.0.0.1:5176/scout/sources',
     caption: 'Открыть на рабочем Mac',
     webHref: 'https://radar-youtube.vercel.app/scout/sources',
-    image: '/watch/youtube.webp',
+    image: '/watch/youtube-new-videos.webp',
   },
 ]
 
