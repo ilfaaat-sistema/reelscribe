@@ -19,7 +19,7 @@ def window(now, days=None):
     return history_window(now) if days is None else rolling_window(now, days)
 
 
-def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None, lane='history'):
+def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None, lane='history', media_fields=DETAIL_FIELDS, parse_item=_item):
     """Одна сессия Actions; длительность ограничена числом страниц и timeout HTTP."""
     clock = clock or (lambda: datetime.now(timezone.utc))
     now = clock()
@@ -92,20 +92,23 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
                 update(status='error', error='invalid_cursor', checkpoint={},
                              next_check_at=(now + timedelta(hours=1)).isoformat())
                 break
-            media = 'media.limit(50)' + (f'.after({after})' if after else '') + '{' + DETAIL_FIELDS + '}'
+            media = 'media.limit(50)' + (f'.after({after})' if after else '') + '{' + media_fields + '}'
             fields = f'business_discovery.username({username}){{followers_count,{media}}}'
             requests += 1
             author_requests += 1
             try:
                 response = client.get(f'https://graph.facebook.com/{api_version}/{account_id}',
                     headers={'Authorization': f'Bearer {token}'}, params={'fields': fields}, timeout=45)
-                payload = response.json()
             except (httpx.TransportError, ValueError):
                 update(status='error', error='temporary_transport_error',
                              next_check_at=(now + timedelta(minutes=15)).isoformat())
                 break
-            error = payload.get('error', {}) if isinstance(payload, dict) else {}
-            code = error.get('code')
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            error = payload.get('error') if isinstance(payload, dict) else None
+            code = error.get('code') if isinstance(error, dict) else None
             usage = max(_usage(response.headers).values(), default=0)
             if response.status_code == 429 or code in LIMIT_CODES or code in (190, 10, 200, 294):
                 seconds = max(3600 if code in (190, 10, 200, 294) else 900, _retry_after(response.headers, now))
@@ -117,7 +120,7 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
             if usage >= 85 and (error or response.status_code >= 400 or not isinstance(discovery, dict)):
                 pause((now + timedelta(minutes=15)).isoformat(), 'meta_usage_85')
                 return {'requests': requests, 'status': 'meta_paused'}
-            if response.status_code >= 500:
+            if response.status_code >= 500 or not isinstance(payload, dict):
                 update(status='error', error='temporary_meta_error',
                              next_check_at=(now + timedelta(minutes=15)).isoformat())
                 break
@@ -131,7 +134,7 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
                 update(status='error', error='invalid_meta_response',
                              next_check_at=(now + timedelta(minutes=15)).isoformat())
                 break
-            items = [_item(raw, username, discovery.get('followers_count'), now.isoformat(), scan_start, end)
+            items = [parse_item(raw, username, discovery.get('followers_count'), now.isoformat(), scan_start, end)
                      for raw in batch]
             store.save(list({item['id']: item for item in items if item}.values()))
             cursor = page.get('paging', {}).get('cursors', {}).get('after')
@@ -167,11 +170,13 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
     return {'requests': requests, 'status': 'running' if requests >= max_requests or unfinished else 'finished'}
 
 
-def run(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None):
+def run(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None,
+        media_fields=DETAIL_FIELDS, parse_item=_item):
     """Резерв для новых материалов; оставшийся бюджет — историческому обходу."""
     if max_requests < 1:
         return {'requests': 0, 'status': 'running'}
-    kwargs = dict(token=token, account_id=account_id, api_version=api_version, clock=clock)
+    kwargs = dict(token=token, account_id=account_id, api_version=api_version, clock=clock,
+                  media_fields=media_fields, parse_item=parse_item)
     recent_budget = max(1, max_requests // 2)
     recent = _run_lane(store, client, lane='recent', max_requests=recent_budget, **kwargs)
     if recent['status'] == 'meta_paused':

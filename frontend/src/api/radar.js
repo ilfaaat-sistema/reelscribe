@@ -175,3 +175,14 @@ export const startRefresh = (force = false) => req('/refresh', postJson({ force 
 
 // GET /refresh/current — состояние обновления; каждый вызов двигает конвейер на бэке
 export const getRefreshCurrent = () => req('/refresh/current')
+
+export const getTrackedReels = ({ author, offset, limit, signal }) => {
+  const params = new URLSearchParams({ offset, limit })
+  if (author) params.set('author', author)
+  return req(`/tracked-reels?${params}`, { signal, cache: 'no-store' })
+}
+
+export const addTrackedReelsAuthor = profile => req('/tracked-reels/authors', postJson({ profile }))
+
+export const removeTrackedReelsAuthor = username =>
+  req(`/tracked-reels/authors/${encodeURIComponent(username)}`, { method: 'DELETE' })

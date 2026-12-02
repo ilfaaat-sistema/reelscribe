@@ -1,0 +1,150 @@
+.tracked-reels-back {
+  color: var(--mut);
+  font-size: 13px;
+  text-decoration: none;
+}
+.tracked-reels-back:hover { color: var(--tx); }
+.tracked-reels-controls { align-items: center; }
+.tracked-reels-controls > .toggle { margin-left: auto; }
+.tracked-reels-authors { position: relative; max-width: 100%; }
+.tracked-reels-authors summary {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tracked-reels-author-panel {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 5px);
+  right: 0;
+  width: min(410px, calc(100vw - 30px));
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px #0008;
+}
+.tracked-reels-author-panel ul {
+  max-height: 50vh;
+  overflow: auto;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.tracked-reels-author-panel li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.tracked-reels-author-panel strong { overflow-wrap: anywhere; }
+.tracked-reels-author-panel li span {
+  display: block;
+  margin-top: 3px;
+  color: var(--mut);
+  font-size: 11px;
+}
+.tracked-reels-add { display: flex; gap: 6px; }
+.tracked-reels-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--tx);
+  background: var(--bg);
+}
+.tracked-reels-mutation-error { color: var(--rose); }
+.tracked-reels-page .carousels-card-info { padding-right: 11px; }
+.tracked-reels-caption {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--mut);
+  line-height: 1.4;
+}
+.carousels-card-info .tracked-reels-caption {
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+.tracked-reels-table {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.tracked-reels-table table { min-width: 680px; }
+.tracked-reels-table td { height: 82px; white-space: nowrap; }
+.tracked-reels-table td:nth-child(3) { width: 100%; min-width: 170px; white-space: normal; }
+.tracked-reels-table-cover { display: block; padding: 0; border: 0; background: none; }
+.tracked-reels-number { font-family: var(--mono); }
+.tracked-reels-drawer .vprev { aspect-ratio: 4 / 3; }
+.tracked-reels-drawer .dmetrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tracked-reels-drawer .postcard { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .tracked-reels-authors { position: static; }
+  .tracked-reels-controls { position: relative; }
+  .tracked-reels-author-panel { top: calc(100% + 5px); right: auto; left: 0; }
+}
+
+.tracked-reel-card { position: relative; }
+.tracked-reel-cover { position: relative; width: 100%; }
+.tracked-reel-play {
+  z-index: 2;
+  width: clamp(44px, 4vw, 56px);
+  height: clamp(44px, 4vw, 56px);
+  padding: 0;
+  border: 0;
+}
+.tracked-reel-play:hover { background: #fff; }
+.tracked-reel-details {
+  flex: 1;
+  justify-content: flex-start;
+  align-items: flex-start;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.tracked-reel-details::before {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  content: "";
+}
+.tracked-reel-details:focus-visible::before {
+  outline: 2px solid var(--iris);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+.tracked-reel-inline {
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+.tracked-reel-inline-controls {
+  display: flex;
+  flex: 0 0 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-left: 8px;
+  background: var(--panel);
+}
+.tracked-reel-inline-controls a { color: var(--tx); font-size: 11px; white-space: nowrap; }
+.tracked-reel-inline-controls button {
+  align-self: stretch;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tx);
+}
+.tracked-reel-inline .vembed { flex: 1; min-height: 0; height: auto; object-fit: contain; }

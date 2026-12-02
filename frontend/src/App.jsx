@@ -6,6 +6,7 @@ import Results from './pages/Results'
 import History from './pages/History'
 import Errors from './pages/Errors'
 import Radar from './pages/Radar'
+import TrackedReels from './pages/TrackedReels'
 import Carousels from './pages/Carousels'
 import SelectedCarousels from './pages/SelectedCarousels'
 import ChatBubble from './components/ChatBubble'
@@ -141,6 +142,7 @@ export default function App() {
         <Route path="/results" element={<Results />} />
         <Route path="/results/:sessionId" element={<Results />} />
         <Route path="/radar" element={<Radar />} />
+        <Route path="/radar/reels" element={<TrackedReels />} />
         <Route path="/radar/carousels" element={<Carousels />} />
         <Route path="/radar/carousels/selected" element={<SelectedCarousels />} />
         <Route path="*" element={<Navigate to="/" replace />} />

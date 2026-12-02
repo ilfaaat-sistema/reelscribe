@@ -38,12 +38,14 @@
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
+.radar .rs-tab-group { display: flex; gap: 4px; }
 .radar .rs-tab {
   flex: none;
   border: none;
   background: transparent;
   font: inherit;
   font-weight: 700;
+  text-decoration: none;
   font-size: .9rem;
   color: var(--muted);
   padding: 11px 20px;

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import InstagramPlayer from './InstagramPlayer'
 import { getReel, updateNote, thumbUrl } from '../api/client'
 import { needsTranslation, translateReel, validTranslation } from '../api/translation'
 import { fmtV, fmtPct, erClass } from '../lib/utils'
@@ -14,10 +15,8 @@ export default function ReelDrawer({ reelId, onClose }) {
   const [showCaption, setShowCaption] = useState(true)
   const [showCaptionRu, setShowCaptionRu] = useState(true)
   const [translationState, setTranslationState] = useState({})
-  const [playing, setPlaying] = useState(false)
   const [note, setNote] = useState('')
   const [loadError, setLoadError] = useState(null)
-  const [thumbFailed, setThumbFailed] = useState(false)
   const noteRef = useRef(null)
   const saveTimer = useRef(null)
   const loadSeq = useRef(0)
@@ -28,8 +27,6 @@ export default function ReelDrawer({ reelId, onClose }) {
     setReel(null)
     setNote('')
     setLoadError(null)
-    setPlaying(false)
-    setThumbFailed(false)
     setShowRu(true)
     setShowCaptionRu(true)
     setTranslationState({})
@@ -101,55 +98,19 @@ export default function ReelDrawer({ reelId, onClose }) {
     <>
       <div className={`drawer-back ${open ? 'on' : ''}`} onClick={onClose} />
       <div className={`drawer ${open ? 'on' : ''}`}>
-        <button className="dclose" onClick={onClose}>✕</button>
+        <button className="dclose" type="button" aria-label="Закрыть" onClick={onClose}>✕</button>
 
         {reel && (
           <>
-            {playing ? (
-              /* Публичный проигрыватель Instagram. Путь /p/ универсален: так открываются и рилсы,
-                 и посты, и карусели. Удалённые и закрытые публикации показывают заглушку самого
-                 Instagram — для них рядом остаётся ссылка «открыть». */
-              <div className="vembed-wrap">
-                <div className="vbar">
-                  <button className="vcollapse" type="button" onClick={() => setPlaying(false)}>↩ свернуть</button>
-                  <a href={reel.url} target="_blank" rel="noopener noreferrer">открыть в Instagram ↗</a>
-                </div>
-                <iframe
-                  className="vembed"
-                  src={`https://www.instagram.com/p/${reel.shortcode}/embed/`}
-                  title={`Публикация @${reel.author_handle}`}
-                  loading="lazy"
-                  allow="autoplay; encrypted-media; picture-in-picture"
-                  allowFullScreen
-                  scrolling="no"
-                />
-              </div>
-            ) : (
-              <button className="vprev" type="button" onClick={() => setPlaying(true)} title="Смотреть здесь">
-                {!thumbFailed && (
-                  <img
-                    className="vprev-thumb"
-                    src={thumbUrl(reel.shortcode)}
-                    alt=""
-                    onError={() => setThumbFailed(true)}
-                  />
-                )}
-                <span className="vtag">
-                  <span className={`tag ${reel.type === 'reel' ? 't-reel' : reel.type === 'tv' ? 't-tv' : 't-post'}`}>{reel.type}</span>
-                </span>
-                <a
-                  className="vopen"
-                  href={reel.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={e => e.stopPropagation()}
-                >открыть ↗</a>
-                <span className="play-btn" />
-                <span className="vlabel">
-                  @{reel.author_handle} · {fmtV(reel.views)} просмотров
-                </span>
-              </button>
-            )}
+            <InstagramPlayer
+              key={reelId}
+              shortcode={reel.shortcode}
+              permalink={reel.url}
+              username={reel.author_handle}
+              thumbnail={thumbUrl(reel.shortcode)}
+              type={reel.type}
+              viewsLabel={fmtV(reel.views)}
+            />
 
             <div className="dbody">
               <div className="author-row">

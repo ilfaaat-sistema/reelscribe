@@ -30,7 +30,7 @@ def initial_state():
             'next_check_at': None, 'error': None} for name in DEFAULT_AUTHORS], 'items': []}
 
 
-def validate_state(state):
+def validate_state(state, *, media_type='CAROUSEL_ALBUM'):
     if not isinstance(state, dict) or state.get('version') != 1:
         raise ValueError('Неподдерживаемая версия данных')
     authors, items = state.get('authors'), state.get('items')
@@ -60,7 +60,7 @@ def validate_state(state):
         ids.add(item['id'])
         if item.get('username') not in names or _stamp(item.get('timestamp')) is None:
             raise ValueError('Некорректный автор или дата карточки')
-        if item.get('media_type') != 'CAROUSEL_ALBUM':
+        if item.get('media_type') != media_type:
             raise ValueError('Некорректный тип карточки')
     encoded = json.dumps(state, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
     # Данные ветки публичны: ключи интеграций и заголовки авторизации запрещены.
@@ -73,6 +73,12 @@ def validate_state(state):
 
 
 class LiveFavoritesStore:
+    branch = BRANCH
+    marker_path = '.live-carousels-data'
+    marker = MARKER
+    commit_message = 'Обновить живые избранные карусели'
+    media_type = 'CAROUSEL_ALBUM'
+
     def __init__(self, client, token=None):
         self.client, self.token = client, token
         self.remaining = None
@@ -102,20 +108,20 @@ class LiveFavoritesStore:
         return response.json()
 
     def load(self):
-        ref = self.request('GET', 'git/ref/heads/' + BRANCH, missing=True)
+        ref = self.request('GET', 'git/ref/heads/' + self.branch, missing=True)
         if ref is None:
             return initial_state(), None
         sha = ref['object']['sha']
         commit = self.request('GET', 'git/commits/' + sha)
         tree = self.request('GET', 'git/trees/' + commit['tree']['sha'])
         if tree.get('truncated') or {row['path'] for row in tree['tree']} != {
-                'state.json', 'vercel.json', '.live-carousels-data'}:
+                'state.json', 'vercel.json', self.marker_path}:
             raise ValueError('Ветка содержит чужие файлы')
         entries = {row['path']: row for row in tree['tree']}
         def read_blob(path):
             entry = entries.get(path)
             if not entry or entry.get('type') != 'blob' or entry.get('mode') != '100644':
-                raise ValueError('Ветка не принадлежит живым избранным каруселям')
+                raise ValueError('Ветка не принадлежит хранилищу')
             blob = self.request('GET', 'git/blobs/' + entry['sha'])
             if blob.get('encoding') != 'base64':
                 raise ValueError('Неизвестная кодировка хранилища')
@@ -123,20 +129,20 @@ class LiveFavoritesStore:
             if len(raw) > MAX_BYTES:
                 raise ValueError('Превышен размер живого отчёта')
             return raw
-        if read_blob('.live-carousels-data').decode('utf-8') != MARKER:
-            raise ValueError('Ветка не принадлежит живым избранным каруселям')
+        if read_blob(self.marker_path).decode('utf-8') != self.marker:
+            raise ValueError('Ветка не принадлежит хранилищу')
         vercel = json.loads(read_blob('vercel.json'))
         if (vercel != {'git': {'deploymentEnabled': False}}
                 or vercel['git']['deploymentEnabled'] is not False):
             raise ValueError('Ветка данных не защищена от деплоя')
         raw = read_blob('state.json')
         state = json.loads(raw)
-        validate_state(state)
+        validate_state(state, media_type=self.media_type)
         return state, sha
 
     def read_state(self):
         """Быстрое чтение для просмотра; запись всегда идёт через load с marker/CAS."""
-        value = self.request('GET', 'contents/state.json?ref=' + BRANCH, missing=True, accept='application/vnd.github.object+json')
+        value = self.request('GET', 'contents/state.json?ref=' + self.branch, missing=True, accept='application/vnd.github.object+json')
         if value is None:
             return initial_state()
         if value.get('type') != 'file':
@@ -154,31 +160,39 @@ class LiveFavoritesStore:
         if len(raw) > MAX_BYTES:
             raise ValueError('Превышен размер живого отчёта')
         state = json.loads(raw)
-        validate_state(state)
+        validate_state(state, media_type=self.media_type)
         return state
 
     def save(self, state, expected_sha):
         if not self.token:
             raise ValueError('Для записи нужен серверный GitHub token')
-        text = validate_state(state)
+        text = validate_state(state, media_type=self.media_type)
         # Новый коммит имеет ровно ожидаемого родителя. non-force update допускает
         # лишь fast-forward: конкурирующие записи становятся разными ветвями.
         tree = self.request('POST', 'git/trees', json={'tree': [
             {'path': 'state.json', 'mode': '100644', 'type': 'blob', 'content': text},
             {'path': 'vercel.json', 'mode': '100644', 'type': 'blob',
              'content': '{"git":{"deploymentEnabled":false}}'},
-            {'path': '.live-carousels-data', 'mode': '100644', 'type': 'blob',
-             'content': MARKER}]})
+            {'path': self.marker_path, 'mode': '100644', 'type': 'blob',
+             'content': self.marker}]})
         commit = self.request('POST', 'git/commits', json={
-            'message': 'Обновить живые избранные карусели', 'tree': tree['sha'],
+            'message': self.commit_message, 'tree': tree['sha'],
             'parents': [expected_sha] if expected_sha else []})
         if expected_sha:
-            self.request('PATCH', 'git/refs/heads/' + BRANCH,
+            self.request('PATCH', 'git/refs/heads/' + self.branch,
                          json={'sha': commit['sha'], 'force': False}, conflict=True)
         else:
-            self.request('POST', 'git/refs', json={'ref': 'refs/heads/' + BRANCH,
+            self.request('POST', 'git/refs', json={'ref': 'refs/heads/' + self.branch,
                          'sha': commit['sha']}, conflict=True)
         return commit['sha']
+
+
+class LiveReelsStore(LiveFavoritesStore):
+    branch = 'data/reels-tracked-authors-live'
+    marker_path = '.live-reels-data'
+    marker = 'Данные Reels отслеживаемых авторов. Код приложения отсутствует.\n'
+    commit_message = 'Обновить Reels отслеживаемых авторов'
+    media_type = 'VIDEO'
 
 
 class WorkerStore:
@@ -215,12 +229,19 @@ class WorkerStore:
                     raise
                 self.state, self.sha = self.store.load()
 
+    def cooldown(self):
+        self.ensure_loaded()
+        until = _stamp(self.state.get('meta_cooldown_until'))
+        if until and until > datetime.now(timezone.utc):
+            return until
+        return None
+
     def authors(self):
         self.ensure_loaded()
         state = self.state
         rows = [deepcopy(row) for row in state['authors'] if row['active']]
-        until = _stamp(state.get('meta_cooldown_until'))
-        if until and until > datetime.now(timezone.utc):
+        until = self.cooldown()
+        if until:
             for row in rows:
                 row.update(status='meta_paused', next_check_at=until.isoformat(),
                            error=state.get('meta_cooldown_reason', 'meta_rate_limit'))
@@ -237,12 +258,11 @@ class WorkerStore:
         items = deepcopy(self.pending_items)
         def operation(state):
             row = next((row for row in state['authors'] if row['username'] == username and row['active']), None)
-            if row is None or row.get('tracking_generation') != expected_generation:
-                return
-            row.update(deepcopy(values))
-            existing = {item['id']: item for item in state['items']}
-            existing.update({item['id']: item for item in items})
-            state['items'] = list(existing.values())
+            if row is not None and row.get('tracking_generation') == expected_generation:
+                row.update(deepcopy(values))
+                existing = {item['id']: item for item in state['items']}
+                existing.update({item['id']: item for item in items})
+                state['items'] = list(existing.values())
             if pause_until:
                 self.apply_pause(state, pause_until, pause_reason)
         self.mutate(operation)
