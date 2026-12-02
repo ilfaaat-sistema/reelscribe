@@ -4,6 +4,7 @@ import { addTrackedReelsAuthor, getTrackedReels, removeTrackedReelsAuthor } from
 import { thumbUrl } from '../api/client'
 import InstagramPlayer, { InstagramMedia } from '../components/InstagramPlayer'
 import { canEmbedInstagram, formatFollowerPercent } from '../lib/utils'
+import { formatNormRatio, nextReelSort, normLevel, readReelSort } from '../lib/trackedReels'
 import useReelThumbnail from '../hooks/useReelThumbnail'
 import './carousels.css'
 import './tracked-reels.css'
@@ -132,16 +133,54 @@ function ReelCards({ items, onOpen }) {
   </div>
 }
 
-function ReelTable({ items, onOpen }) {
-  return <div className="tracked-reels-table">
+const normMetric = { views: 'просмотрам', likes: 'лайкам', comments: 'комментариям' }
+
+function AuthorNorm({ performance, details }) {
+  const level = normLevel(performance)
+  const metric = normMetric[performance?.metric]
+  if (level === 'unavailable' || !metric) {
+    return <>
+      <span className="tracked-reel-norm-muted">Недостаточно данных</span>
+      {details && <small>Для сравнения нужны не менее 5 других Reels автора возрастом от 3 до 90 дней с ненулевой медианой. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
+    </>
+  }
+  return <>
+    <strong>{formatNormRatio(performance.ratio)} по {metric}</strong>
+    {level === 'viral' && <span className="tracked-reel-norm-viral">Залёт</span>}
+    {level === 'limited' && <span className="tracked-reel-norm-muted">Мало данных</span>}
+    {level === 'ready' && <span className="tracked-reel-norm-muted">Ниже порога 3×</span>}
+    {details && <small>Медиана по {metric} — {count(performance.median)}. Сравнений — {count(performance.n)}. Возраст других Reels от 3 до 90 дней. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
+  </>
+}
+
+function SortHeader({ field, label, sorting, onSort }) {
+  const active = sorting.sort === field
+  const sortDirection = sorting.order === 'asc' ? 'ascending' : 'descending'
+  return (
+    <th scope="col" aria-sort={active ? sortDirection : undefined}>
+      <button type="button" onClick={() => onSort(field)}>
+        {label} <span aria-hidden="true">{active ? (sorting.order === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  )
+}
+
+function ReelTable({ items, onOpen, sorting, onSort }) {
+  function header(field, label) {
+    return <SortHeader key={field} field={field} label={label} sorting={sorting} onSort={onSort} />
+  }
+  return <div className="tracked-reels-table" tabIndex={0} role="region" aria-label="Прокручиваемая таблица Reels">
     <table aria-label="Reels отслеживаемых авторов">
       <thead>
         <tr>
           <th scope="col" className="nos c-thumb">Обложка</th>
-          <th scope="col" className="nos">Дата</th>
+          {header('timestamp', 'Дата')}
           <th scope="col" className="nos">Подпись</th>
-          <th scope="col" className="nos">Автор</th>
-          {metrics.map(([key, label]) => <th scope="col" className="nos" key={key}>{label}</th>)}
+          {header('username', 'Автор')}
+          {metrics.map(([key, label]) => header(key, label))}
+          {header('like_pct', 'Лайки / подписчики')}
+          {header('comment_pct', 'Комментарии / подписчики')}
+          {header('performance', 'К норме автора')}
         </tr>
       </thead>
       <tbody>
@@ -156,7 +195,22 @@ function ReelTable({ items, onOpen }) {
             <td>{date(item.timestamp)}</td>
             <td><span className="tracked-reels-caption">{item.caption || '—'}</span></td>
             <td>@{item.username}</td>
-            {metrics.map(([key]) => <td key={key} className="tracked-reels-number">{count(item[key])}</td>)}
+            {metrics.map(([key]) => {
+              const norm = item.metric_norms?.[key]
+              const viral = normLevel(norm) === 'viral'
+              const description = viral
+                ? `Залёт: ${formatNormRatio(norm.ratio)} к медиане ${count(norm.median)}. Сравнений — ${count(norm.n)}.`
+                : undefined
+              return <td key={key} className="tracked-reels-number">
+                <span className={viral ? 'tracked-reel-norm-viral' : undefined} title={description}>
+                  {count(item[key])}
+                  {viral && <span className="tracked-reel-visually-hidden">. {description}</span>}
+                </span>
+              </td>
+            })}
+            <td className="tracked-reels-number">{formatFollowerPercent(item.likes, item.followers)}</td>
+            <td className="tracked-reels-number">{formatFollowerPercent(item.comments, item.followers)}</td>
+            <td><div className="tracked-reel-norm"><AuthorNorm performance={item.performance} /></div></td>
           </tr>
         ))}
       </tbody>
@@ -206,6 +260,10 @@ function TrackedReelDrawer({ item, onClose }) {
           </div>)}
         </div>
         <FollowerRatios item={item} />
+        <section className="tracked-reel-norm-details">
+          <h2>К норме автора</h2>
+          <div className="tracked-reel-norm"><AuthorNorm performance={item.performance} details /></div>
+        </section>
         {item.caption && <p className="postcard">{item.caption}</p>}
       </div>
     </section>
@@ -219,6 +277,7 @@ export default function TrackedReels() {
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 && requestedPage <= Math.floor(Number.MAX_SAFE_INTEGER / PAGE_SIZE)
     ? requestedPage : 1
   const view = params.get('view') === 'table' ? 'table' : 'grid'
+  const { sort, order } = readReelSort(params)
   const [data, setData] = useState(null)
   const [load, setLoad] = useState({ pending: true })
   const [revision, setRevision] = useState(0)
@@ -237,21 +296,23 @@ export default function TrackedReels() {
     setSelected(item)
   }
   const offset = (page - 1) * PAGE_SIZE
+  const queryKey = JSON.stringify([author, offset, sort, order, revision])
+  const pending = queryKey !== load.key || load.pending
   const authors = data?.authors || []
   const items = data?.items || []
   const pages = Math.max(1, Math.ceil((data?.total || 0) / PAGE_SIZE))
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoad({ pending: true })
+    setLoad({ key: queryKey, pending: true })
     async function read(background = false) {
       try {
-        const result = await getTrackedReels({ author, offset, limit: PAGE_SIZE, signal: controller.signal })
+        const result = await getTrackedReels({ author, offset, limit: PAGE_SIZE, sort, order, signal: controller.signal })
         if (controller.signal.aborted) return
         setData(result)
-        setLoad({ pending: false })
+        setLoad({ key: queryKey, pending: false })
       } catch (error) {
-        if (!controller.signal.aborted && !background) setLoad({ pending: false, error: error.message })
+        if (!controller.signal.aborted && !background) setLoad({ key: queryKey, pending: false, error: error.message })
       }
     }
     let refresh
@@ -266,7 +327,7 @@ export default function TrackedReels() {
       controller.abort()
       window.clearTimeout(refresh)
     }
-  }, [author, offset, revision])
+  }, [author, offset, sort, order, queryKey])
 
   function changeQuery(changes, replace = false) {
     const next = new URLSearchParams(params)
@@ -350,17 +411,17 @@ export default function TrackedReels() {
               onClick={() => changeQuery({ view: 'table' })}>☰ Таблица</button>
           </div>
         </div>
-        <div aria-busy={load.pending}>
-          {load.pending && <div className="carousels-loading" role="status">Загрузка Reels…</div>}
-          {load.error && <div className="carousels-error" role="alert">
+        <div aria-busy={pending}>
+          {view === 'table' && <ReelTable items={pending || load.error ? [] : items} onOpen={openDrawer}
+            sorting={{ sort, order }} onSort={field => changeQuery(nextReelSort({ sort, order }, field))} />}
+          {pending && <div className="carousels-loading" role="status">Загрузка Reels…</div>}
+          {!pending && load.error && <div className="carousels-error" role="alert">
             <span>{load.error}</span>
             <button type="button" onClick={() => setRevision(value => value + 1)}>Повторить</button>
           </div>}
-          {!load.pending && !load.error && <>
+          {!pending && !load.error && <>
             {items.length === 0 && <div className="carousels-empty">Здесь пока нет Reels.</div>}
-            {items.length > 0 && (view === 'grid'
-              ? <ReelCards key={`${author}:${page}`} items={items} onOpen={openDrawer} />
-              : <ReelTable items={items} onOpen={openDrawer} />)}
+            {view === 'grid' && items.length > 0 && <ReelCards key={queryKey} items={items} onOpen={openDrawer} />}
             {(pages > 1 || page > 1) && <nav className="carousels-pagination" aria-label="Страницы Reels">
               <button type="button" disabled={page === 1}
                 onClick={() => changeQuery({ page: page > 2 ? Math.min(page - 1, pages) : '' })}>← Назад</button>

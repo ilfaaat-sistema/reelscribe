@@ -176,8 +176,10 @@ export const startRefresh = (force = false) => req('/refresh', postJson({ force 
 // GET /refresh/current — состояние обновления; каждый вызов двигает конвейер на бэке
 export const getRefreshCurrent = () => req('/refresh/current')
 
-export const getTrackedReels = ({ author, offset, limit, signal }) => {
+export const getTrackedReels = ({ author, offset, limit, sort, order, signal }) => {
   const params = new URLSearchParams({ offset, limit })
+  if (sort) params.set('sort', sort)
+  if (order) params.set('order', order)
   if (author) params.set('author', author)
   return req(`/tracked-reels?${params}`, { signal, cache: 'no-store' })
 }

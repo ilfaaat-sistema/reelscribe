@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -66,6 +67,10 @@ def test_feed_filters_active_authors_sorts_before_pagination_and_projects_public
         'shortcode': 'short', 'caption': None, 'permalink': 'https://www.instagram.com/reel/short/',
         'media_url': 'https://scontent.cdninstagram.com/clip.mp4?expires=123',
         'thumbnail_url': None, 'views': 0, 'likes': 42, 'comments': None, 'followers': 34_058,
+        'like_pct': 4200 / 34_058, 'comment_pct': None,
+        'performance': {'ratio': None, 'metric': None, 'median': None, 'n': 0},
+        'metric_norms': {metric: {'ratio': None, 'median': None, 'n': 0}
+                         for metric in ('views', 'likes', 'comments')},
     }]
     assert [row['username'] for row in page['authors']] == [alice['username'], bob['username'], other['username']]
     assert page['authors'][0]['last_checked_at'] == '2026-12-02T12:00:00Z'
@@ -95,6 +100,68 @@ def test_followers_use_latest_author_count_for_every_reel_in_old_state(api):
     second.update(followers=1_000_000, followers_checked_at='2026-12-02T06:08:28.000000+00:00')
     items = client.get(URL).json()['items']
     assert [row['followers'] for row in items] == [35_000, 35_000, 1_091_936, 296_971, 5_380, None]
+
+
+def test_numeric_sort_uses_unrounded_values_before_offset_and_keeps_missing_last(api):
+    client, reels, _ = api
+    first, second, *_ = reels.state['authors']
+    first.update(followers=10_000, followers_checked_at='2026-12-02T07:00:00Z')
+    second.update(followers=100_000, followers_checked_at='2026-12-02T07:00:00Z')
+    common = {'timestamp': '2026-12-02T00:00:00Z'}
+    reels.state['items'] = [
+        dict(common, id='e', username=first['username'], likes=None),
+        dict(common, id='d', username=first['username'], likes=0, comments=0),
+        dict(common, id='c', username=second['username'], likes=212, comments=212),
+        dict(common, id='b', username=first['username'], likes=22, comments=22),
+        dict(common, id='a', username=first['username'], likes=22, comments=22),
+    ]
+    for field in ('like_pct', 'comment_pct'):
+        desc = client.get(URL, params={'sort': field, 'order': 'desc', 'limit': 2, 'offset': 1}).json()
+        assert desc['total'] == 5
+        assert [(row['id'], row[field]) for row in desc['items']] == [('b', 0.22), ('c', 0.212)]
+        asc = client.get(URL, params={'sort': field, 'order': 'asc'}).json()
+        assert [row['id'] for row in asc['items']] == ['d', 'c', 'a', 'b', 'e']
+    assert [row['id'] for row in client.get(URL, params={'sort': 'likes'}).json()['items']] == ['c', 'a', 'b', 'd', 'e']
+    assert client.get(URL, params={'sort': 'unknown'}).status_code == 422
+    assert client.get(URL, params={'order': 'unknown'}).status_code == 422
+
+
+def test_performance_uses_full_author_sample_and_excludes_current_reel(api, monkeypatch):
+    client, reels, _ = api
+    username, other = [author['username'] for author in reels.state['authors'][:2]]
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(tracked_reels, 'datetime', Clock)
+
+    def item(identity, age, author=username, **metrics):
+        return dict(id=identity, username=author, timestamp=(now - timedelta(days=age)).isoformat(), **metrics)
+
+    reels.state['items'] = [
+        item('target', 3, views=100, likes=20, comments=10),
+        item('second', 0, likes=10),
+        item('young', 2.99, views=1000, likes=1000, comments=1000),
+        item('old', 90.01, views=1000, likes=1000, comments=1000),
+        item('other', 20, other, views=1000, likes=1000, comments=1000),
+        item('boundary', 90, views=1, likes=2, comments=0),
+    ] + [item(str(day), day, views=1 if day <= 13 else None, likes=2, comments=0)
+         for day in range(10, 19)]
+    first = client.get(URL, params={'author': username, 'sort': 'performance', 'limit': 1, 'offset': 2}).json()['items'][0]
+    assert first['id'] == 'target'
+    assert first['performance'] == {'ratio': 10, 'metric': 'likes', 'median': 2, 'n': 10}
+    assert first['metric_norms'] == {
+        'views': {'ratio': 100, 'median': 1, 'n': 5},
+        'likes': {'ratio': 10, 'median': 2, 'n': 10},
+        'comments': {'ratio': None, 'median': 0, 'n': 10},
+    }
+    reels.state['items'] = [item(str(day), day, views=day) for day in range(3, 75)]
+    capped = client.get(URL, params={'author': username, 'limit': 1}).json()['items'][0]
+    assert capped['id'] == '3'
+    assert capped['performance'] == {'ratio': 3 / 33.5, 'metric': 'views', 'median': 33.5, 'n': 60}
 
 
 def test_add_remove_reactivate_preserves_history_and_keeps_carousels_separate(api):
