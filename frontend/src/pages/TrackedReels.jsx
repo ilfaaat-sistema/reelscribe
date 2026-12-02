@@ -135,13 +135,13 @@ function ReelCards({ items, onOpen }) {
 
 const normMetric = { views: 'просмотрам', likes: 'лайкам', comments: 'комментариям' }
 
-function AuthorNorm({ performance, details }) {
+function AuthorNorm({ performance }) {
   const level = normLevel(performance)
   const metric = normMetric[performance?.metric]
   if (level === 'unavailable' || !metric) {
     return <>
       <span className="tracked-reel-norm-muted">Недостаточно данных</span>
-      {details && <small>Для сравнения нужны не менее 5 других Reels автора возрастом от 3 до 90 дней с ненулевой медианой. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
+      <small>Для сравнения нужны не менее 5 других Reels автора возрастом от 3 до 90 дней с ненулевой медианой. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>
     </>
   }
   return <>
@@ -149,7 +149,7 @@ function AuthorNorm({ performance, details }) {
     {level === 'viral' && <span className="tracked-reel-norm-viral">Залёт</span>}
     {level === 'limited' && <span className="tracked-reel-norm-muted">Мало данных</span>}
     {level === 'ready' && <span className="tracked-reel-norm-muted">Ниже порога 3×</span>}
-    {details && <small>Медиана по {metric} — {count(performance.median)}. Сравнений — {count(performance.n)}. Возраст других Reels от 3 до 90 дней. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
+    <small>Медиана по {metric} — {count(performance.median)}. Сравнений — {count(performance.n)}. Возраст других Reels от 3 до 90 дней. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>
   </>
 }
 
@@ -180,7 +180,6 @@ function ReelTable({ items, onOpen, sorting, onSort }) {
           {metrics.map(([key, label]) => header(key, label))}
           {header('like_pct', 'Лайки / подписчики')}
           {header('comment_pct', 'Комментарии / подписчики')}
-          {header('performance', 'К норме автора')}
         </tr>
       </thead>
       <tbody>
@@ -210,7 +209,6 @@ function ReelTable({ items, onOpen, sorting, onSort }) {
             })}
             <td className="tracked-reels-number">{formatFollowerPercent(item.likes, item.followers)}</td>
             <td className="tracked-reels-number">{formatFollowerPercent(item.comments, item.followers)}</td>
-            <td><div className="tracked-reel-norm"><AuthorNorm performance={item.performance} /></div></td>
           </tr>
         ))}
       </tbody>
@@ -262,7 +260,7 @@ function TrackedReelDrawer({ item, onClose }) {
         <FollowerRatios item={item} />
         <section className="tracked-reel-norm-details">
           <h2>К норме автора</h2>
-          <div className="tracked-reel-norm"><AuthorNorm performance={item.performance} details /></div>
+          <div className="tracked-reel-norm"><AuthorNorm performance={item.performance} /></div>
         </section>
         {item.caption && <p className="postcard">{item.caption}</p>}
       </div>
