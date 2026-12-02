@@ -141,14 +141,15 @@ function AuthorNorm({ performance, details }) {
   if (level === 'unavailable' || !metric) {
     return <>
       <span className="tracked-reel-norm-muted">Недостаточно данных</span>
-      {details && <small>Для сравнения нужны не менее 5 других Reels автора возрастом от 3 до 90 дней с ненулевой медианой.</small>}
+      {details && <small>Для сравнения нужны не менее 5 других Reels автора возрастом от 3 до 90 дней с ненулевой медианой. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
     </>
   }
   return <>
     <strong>{formatNormRatio(performance.ratio)} по {metric}</strong>
     {level === 'viral' && <span className="tracked-reel-norm-viral">Залёт</span>}
     {level === 'limited' && <span className="tracked-reel-norm-muted">Мало данных</span>}
-    {details && <small>Медиана по {metric} — {count(performance.median)}. Сравнений — {count(performance.n)}. Возраст других Reels от 3 до 90 дней.</small>}
+    {level === 'ready' && <span className="tracked-reel-norm-muted">Ниже порога 3×</span>}
+    {details && <small>Медиана по {metric} — {count(performance.median)}. Сравнений — {count(performance.n)}. Возраст других Reels от 3 до 90 дней. Отметка «Залёт» — от 3× при 10 сравнениях и более.</small>}
   </>
 }
 
