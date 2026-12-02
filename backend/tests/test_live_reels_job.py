@@ -5,11 +5,12 @@ import httpx
 import pytest
 
 from app.radar.live_carousel_job import run as collect_carousels
-from app.radar.live_favorites_store import DEFAULT_AUTHORS, LiveFavoritesStore, LiveReelsStore
+from app.radar.live_favorites_store import Conflict, DEFAULT_AUTHORS, LiveFavoritesStore, LiveReelsStore, WorkerStore
 from app.radar.live_reels_job import run as collect_reels
 from app.workers.carousel_favorites import MetaPages
 from tests.test_carousel_job import Client, Response, detail, item, page
 from tests.test_live_carousel_job import MemoryStore, NOW
+from tests.test_live_favorites_store import MemoryGit
 
 
 def reel(identity, stamp='2026-10-20T12:00:00+0000', **fields):
@@ -55,7 +56,40 @@ def test_live_reels_and_carousel_share_one_graph_page_for_same_author_and_cursor
     assert requests.requests == len(client.calls) == 1
     assert set(reels.items) == {'1'}
     assert set(carousels.items) == {'2'}
+    assert reels.rows[0]['followers'] == 321 and 'followers' not in reels.items['1']
+    assert 'followers' not in carousels.rows[0] and carousels.items['2']['followers'] == 321
     assert 'media_product_type,view_count' in client.calls[0][2]['fields']
+
+
+def test_empty_reels_page_updates_author_and_retry_preserves_known_followers():
+    class ConcurrentGit(MemoryGit):
+        def save(self, state, sha):
+            if self.conflicts:
+                self.conflicts = 0
+                self.state['authors'][0].update(followers=999, followers_checked_at=(NOW + timedelta(hours=2)).isoformat())
+                raise Conflict()
+            return super().save(state, sha)
+
+    git = ConcurrentGit()
+    git.state['authors'] = git.state['authors'][:1]
+    options = {'token': 'test', 'account_id': '123', 'max_requests': 1}
+    collect_reels(WorkerStore(git), Client(page([reel(1)], followers=120)), clock=lambda: NOW, **options)
+    assert git.state['authors'][0]['followers'] == 120
+    assert 'followers' not in git.state['items'][0]
+
+    later = NOW + timedelta(hours=1)
+    collect_reels(WorkerStore(git), Client(page([], followers=450)), clock=lambda: later, **options)
+    assert git.state['authors'][0]['followers'] == 450
+
+    git.conflicts = 1
+    git.state['authors'][0]['next_check_at'] = None
+    collect_reels(WorkerStore(git), Client(page([], followers=460)), clock=lambda: later, **options)
+    assert git.state['authors'][0]['followers'] == 999
+
+    git.state['authors'][0]['next_check_at'] = None
+    collect_reels(WorkerStore(git), Client(page([reel(1)], followers=None)), clock=lambda: later, **options)
+    assert git.state['authors'][0]['followers'] == 999
+    assert 'followers' not in git.state['items'][0]
 
 
 def test_extended_error_does_not_pollute_carousel_response():

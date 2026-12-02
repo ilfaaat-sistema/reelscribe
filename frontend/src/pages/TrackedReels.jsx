@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { addTrackedReelsAuthor, getTrackedReels, removeTrackedReelsAuthor } from '../api/radar'
 import { thumbUrl } from '../api/client'
 import InstagramPlayer, { InstagramMedia } from '../components/InstagramPlayer'
-import { canEmbedInstagram } from '../lib/utils'
+import { canEmbedInstagram, formatFollowerPercent } from '../lib/utils'
 import useReelThumbnail from '../hooks/useReelThumbnail'
 import './carousels.css'
 import './tracked-reels.css'
@@ -41,6 +41,15 @@ const count = value => value == null ? '—' : number.format(value)
 const date = (value, formatter = dates) =>
   value && Number.isFinite(Date.parse(value)) ? formatter.format(new Date(value)) : '—'
 
+function FollowerRatios({ item, id }) {
+  return (
+    <span className="tracked-reel-follower-ratios" id={id}>
+      <span><span>Лайки / подписчики</span> <b>{formatFollowerPercent(item.likes, item.followers)}</b></span>
+      <span><span>Комментарии / подписчики</span> <b>{formatFollowerPercent(item.comments, item.followers)}</b></span>
+    </span>
+  )
+}
+
 function Cover({ item, large }) {
   const fallback = item.shortcode && thumbUrl(item.shortcode, large ? 'm' : 't')
   const { src, onError } = useReelThumbnail(item.thumbnail_url, fallback)
@@ -59,6 +68,7 @@ function Cover({ item, large }) {
 function ReelCard({ item, active, onPlay, onStop, onOpen }) {
   const playRef = useRef(null)
   const stopRef = useRef(null)
+  const ratiosId = useId()
   const authorAndDate = `Reel @${item.username} от ${date(item.timestamp)}`
   const canPlay = item.media_url || canEmbedInstagram(item.shortcode)
 
@@ -91,7 +101,7 @@ function ReelCard({ item, active, onPlay, onStop, onOpen }) {
         </div>
       )}
       <button className="carousels-card-info tracked-reel-details" type="button"
-        aria-label={`Открыть ${authorAndDate}`} onClick={event => onOpen(item, event.currentTarget)}>
+        aria-label={`Открыть ${authorAndDate}`} aria-describedby={ratiosId} onClick={event => onOpen(item, event.currentTarget)}>
         {item.caption && <span className="tracked-reels-caption">{item.caption}</span>}
         <strong>@{item.username}</strong>
         <small>{date(item.timestamp)}</small>
@@ -100,6 +110,7 @@ function ReelCard({ item, active, onPlay, onStop, onOpen }) {
             <span aria-hidden="true">{icon}</span> {count(item[key])}
           </span>)}
         </span>
+        <FollowerRatios item={item} id={ratiosId} />
       </button>
     </article>
   )
@@ -184,7 +195,7 @@ function TrackedReelDrawer({ item, onClose }) {
           <div className="av" aria-hidden="true">{item.username?.[0]?.toUpperCase()}</div>
           <div>
             <div className="an">@{item.username}</div>
-            <div className="af">{date(item.timestamp)}</div>
+            <div className="af">{date(item.timestamp)} · Подписчики {count(item.followers)}</div>
           </div>
         </div>
         <div className="dmetrics">
@@ -194,6 +205,7 @@ function TrackedReelDrawer({ item, onClose }) {
             <div className="l">{label}</div>
           </div>)}
         </div>
+        <FollowerRatios item={item} />
         {item.caption && <p className="postcard">{item.caption}</p>}
       </div>
     </section>

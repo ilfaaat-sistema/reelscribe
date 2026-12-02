@@ -259,7 +259,13 @@ class WorkerStore:
         def operation(state):
             row = next((row for row in state['authors'] if row['username'] == username and row['active']), None)
             if row is not None and row.get('tracking_generation') == expected_generation:
-                row.update(deepcopy(values))
+                changes = deepcopy(values)
+                incoming_check = _stamp(changes.get('followers_checked_at'))
+                previous_check = _stamp(row.get('followers_checked_at'))
+                if incoming_check and previous_check and incoming_check < previous_check:
+                    changes.pop('followers')
+                    changes.pop('followers_checked_at')
+                row.update(changes)
                 existing = {item['id']: item for item in state['items']}
                 existing.update({item['id']: item for item in items})
                 state['items'] = list(existing.values())

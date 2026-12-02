@@ -29,3 +29,12 @@ export function parseLinks(text) {
 }
 
 export const canEmbedInstagram = shortcode => /^[A-Za-z0-9_-]+$/.test(shortcode || '')
+
+const followerPercent = new Intl.NumberFormat('ru-RU', { style: 'percent', maximumFractionDigits: 2 })
+
+export function formatFollowerPercent(reactions, followers) {
+  if (!Number.isFinite(reactions) || reactions < 0 || !Number.isFinite(followers) || followers <= 0) return '—'
+  const ratio = reactions / followers
+  if (ratio > 0 && ratio < 0.0001) return `<${followerPercent.format(0.0001)}`
+  return followerPercent.format(ratio)
+}

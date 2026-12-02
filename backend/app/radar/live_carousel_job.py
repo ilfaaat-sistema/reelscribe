@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app.radar.activity_job import LIMIT_CODES, USERNAME, _retry_after, _stamp, _usage
-from app.radar.carousel_job import DETAIL_FIELDS, _item
+from app.radar.carousel_job import DETAIL_FIELDS, _count, _item
 from app.radar.carousel_window import history_window, rolling_window
 
 
@@ -19,7 +19,8 @@ def window(now, days=None):
     return history_window(now) if days is None else rolling_window(now, days)
 
 
-def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None, lane='history', media_fields=DETAIL_FIELDS, parse_item=_item):
+def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None,
+              lane='history', media_fields=DETAIL_FIELDS, parse_item=_item, track_followers=False):
     """Одна сессия Actions; длительность ограничена числом страниц и timeout HTTP."""
     clock = clock or (lambda: datetime.now(timezone.utc))
     now = clock()
@@ -134,7 +135,9 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
                 update(status='error', error='invalid_meta_response',
                              next_check_at=(now + timedelta(minutes=15)).isoformat())
                 break
-            items = [parse_item(raw, username, discovery.get('followers_count'), now.isoformat(), scan_start, end)
+            followers = _count(discovery.get('followers_count'))
+            followers_checked_at = clock().isoformat() if track_followers and followers is not None else None
+            items = [parse_item(raw, username, followers, now.isoformat(), scan_start, end)
                      for raw in batch]
             store.save(list({item['id']: item for item in items if item}.values()))
             cursor = page.get('paging', {}).get('cursors', {}).get('after')
@@ -158,6 +161,8 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
                 values = {'status': 'collecting', 'error': None, 'checkpoint': checkpoint, 'next_check_at': None}
             if usage >= 85:
                 values.update(pause_until=(now + timedelta(minutes=15)).isoformat(), pause_reason='meta_usage_85')
+            if followers_checked_at is not None:
+                values.update(followers=followers, followers_checked_at=followers_checked_at)
             update(**values)
             if usage >= 85:
                 return {'requests': requests, 'status': 'meta_paused'}
@@ -171,12 +176,12 @@ def _run_lane(store, client, *, token, account_id, api_version='v23.0', max_requ
 
 
 def run(store, client, *, token, account_id, api_version='v23.0', max_requests=30, clock=None,
-        media_fields=DETAIL_FIELDS, parse_item=_item):
+        media_fields=DETAIL_FIELDS, parse_item=_item, track_followers=False):
     """Резерв для новых материалов; оставшийся бюджет — историческому обходу."""
     if max_requests < 1:
         return {'requests': 0, 'status': 'running'}
     kwargs = dict(token=token, account_id=account_id, api_version=api_version, clock=clock,
-                  media_fields=media_fields, parse_item=parse_item)
+                  media_fields=media_fields, parse_item=parse_item, track_followers=track_followers)
     recent_budget = max(1, max_requests // 2)
     recent = _run_lane(store, client, lane='recent', max_requests=recent_budget, **kwargs)
     if recent['status'] == 'meta_paused':
