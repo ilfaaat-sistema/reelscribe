@@ -244,3 +244,32 @@
 .carousels-note-detail { margin-bottom:20px; padding:14px; border:1px solid var(--iris); border-radius:12px; }
 .carousels-note-detail p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; }
 .carousels-note-detail button { min-height:44px; color:var(--tx); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+
+.carousels-compact .carousels-heading { align-items: center; padding-bottom: 8px; }
+.carousels-compact .carousels-summary { flex-wrap: wrap; gap: 6px 12px; }
+.carousels-compact-stats { flex: 1 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; }
+.carousels-compact-stats span { color: var(--mut); }
+.carousels-coverage-notice { color: var(--amber); }
+.carousels-coverage-details { font-size: 12px; }
+.carousels-coverage-details summary { cursor: pointer; color: var(--tx); }
+.carousels-coverage-details .carousels-coverage { margin-top: 7px; padding: 7px 9px; }
+.carousels-compact-toolbar { align-items: center; gap: 8px 12px; }
+.carousels-compact-toolbar select { max-width: 100%; }
+.carousels-compact-author { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.carousels-compact-author > label { overflow-wrap: anywhere; }
+.carousels-compact-author .carousels-author-search { min-width: 152px; }
+.carousels-compact-author .carousels-author-options button[aria-pressed="true"] { color: var(--iris); }
+.carousels-compact-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.carousels-compact-actions .carousels-all { display: inline-flex; align-items: center; min-height: 36px; text-decoration: none; }
+.carousels-compact-actions .carousels-all[aria-expanded="true"] { border-color: var(--iris); }
+.carousels-filter-panel { margin: 12px 0; }
+.carousels-filter-sources { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.carousels-filter-source { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.carousels-filter-source input { accent-color: var(--iris); }
+.carousels-batch-size { display: flex; align-items: center; gap: 6px; }
+.carousels-batch-size select { padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; color: var(--tx); background: var(--panel); }
+@media (max-width: 560px) {
+  .carousels-compact-toolbar, .carousels-compact-actions { gap: 6px; }
+  .carousels-compact-toolbar > label { gap: 4px; }
+  .carousels-compact-toolbar select { min-width: 0; }
+}

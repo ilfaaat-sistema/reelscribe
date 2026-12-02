@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import Drawer from '../components/CarouselDrawer'
 import CarouselCard from '../components/CarouselCard'
 import CarouselNoteEditor from '../components/CarouselNoteEditor'
@@ -13,6 +13,8 @@ import CarouselCoverTranslation from '../components/CarouselCoverTranslation'
 import './carousels.css'
 
 const numberFormat = new Intl.NumberFormat('ru-RU')
+const plural = new Intl.PluralRules('ru-RU')
+const carouselNoun = { one: 'карусель', few: 'карусели', many: 'каруселей', other: 'каруселей' }
 const dateFormat = new Intl.DateTimeFormat('ru-RU', {
   timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', year: 'numeric',
   hour: '2-digit', minute: '2-digit',
@@ -22,9 +24,9 @@ const periodDateFormat = new Intl.DateTimeFormat('ru-RU', {
 })
 const SORTS = new Set(['timestamp', 'likes', 'comments'])
 const ORDER_LABELS = {
-  timestamp: { desc: 'От новых к старым', asc: 'От старых к новым' },
-  likes: { desc: 'От большего числа лайков к меньшему', asc: 'От меньшего числа лайков к большему' },
-  comments: { desc: 'От большего числа комментариев к меньшему', asc: 'От меньшего числа комментариев к большему' },
+  timestamp: { desc: 'Сначала новые', asc: 'Сначала старые' },
+  likes: { desc: 'Сначала больше лайков', asc: 'Сначала меньше лайков' },
+  comments: { desc: 'Сначала больше комментариев', asc: 'Сначала меньше комментариев' },
 }
 const CYRILLIC = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' }
 const searchName = value => String(value || '').trim().replace(/^@/, '').toLowerCase().replace(/[а-яё]/g, letter => CYRILLIC[letter])
@@ -62,6 +64,7 @@ export default function Carousels() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const pageRef = useRef(null)
+  const authorInputRef = useRef(null)
   const restoreScroll = useRef(null)
   const sentinelRef = useRef(null)
   const hidden = useHiddenAuthors()
@@ -74,9 +77,8 @@ export default function Carousels() {
   const [favoriteError, setFavoriteError] = useState('')
   const [favoriteNotice, setFavoriteNotice] = useState('')
   const [profileDraft, setProfileDraft] = useState('')
-  const [favoritesExpanded, setFavoritesExpanded] = useState(() => {
-    try { return localStorage.getItem('reelscribe:carousels:favorites-collapsed') !== '1' } catch { return true }
-  })
+  const [favoritesExpanded, setFavoritesExpanded] = useState(false)
+  const [filtersExpanded, setFiltersExpanded] = useState(false)
   const [legacy] = useState(() => readFavoriteAuthors())
   const [importDone, setImportDone] = useState(() => { try { return localStorage.getItem(FAVORITES_IMPORT_KEY) === '1' } catch { return false } })
   const applyFavorites = useCallback(rows => {
@@ -103,14 +105,14 @@ export default function Carousels() {
     return () => { controller.abort(); clearInterval(timer); window.removeEventListener('focus', onFocus) }
   }, [syncFavorites])
   const [lastHidden, setLastHidden] = useState(null)
-  const [searchDraft, setSearchDraft] = useState(() => searchParams.get('author') || '')
+  const [searchDraft, setSearchDraft] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
   const [searchError, setSearchError] = useState('')
   const excludedAuthors = useMemo(() => hidden.authors.map(item => item.username), [hidden.authors])
   const excluded = useMemo(() => new Set(excludedAuthors), [excludedAuthors])
 
   const author = searchParams.get('author')?.trim() || ''
-  useEffect(() => { setSearchDraft(author) }, [author])
+  useEffect(() => { setSearchDraft(''); setSearchFocused(false); setSearchError('') }, [author])
   const period = carouselPeriod(searchParams)
   const rangeKey = JSON.stringify(carouselRangeDraft(searchParams))
   const [rangeDraft, setRangeDraft] = useState(() => carouselRangeDraft(searchParams))
@@ -177,17 +179,24 @@ export default function Carousels() {
     changePage({ ...result.values, ...(customDates ? { period: 'custom' } : {}), id: null, offset: 0 })
   }
   const searchTerm = searchName(searchDraft)
-  const searchMatches = searchTerm.length >= 2
-    ? (data?.profiles || []).filter(profile => profile.username?.toLowerCase().includes(searchTerm)).slice(0, 6)
-    : []
+  const profiles = (data?.profiles || []).filter(profile => {
+    const name = profile.username?.toLowerCase()
+    return name && !excluded.has(name) && (!includeAuthors || includeAuthors.includes(name))
+  })
+  const exactAuthor = searchTerm && profiles.find(profile => profile.username?.toLowerCase() === searchTerm)
+  const searchMatches = searchTerm
+    ? [exactAuthor, ...profiles.filter(profile => profile !== exactAuthor && profile.username?.toLowerCase().includes(searchTerm))].filter(Boolean).slice(0, 6)
+    : profiles.slice(0, 6)
+  const hasAuthorOptions = searchMatches.length > 0 || Boolean(author)
   const chooseAuthor = username => {
-    setSearchDraft(username || '')
+    authorInputRef.current?.focus({ preventScroll: true })
+    setSearchDraft('')
     setSearchFocused(false)
     setSearchError('')
     changePage({ author: username || null, id: null, offset: 0 })
   }
   const chooseFavoriteAuthor = username => {
-    setSearchDraft(username || '')
+    setSearchDraft('')
     setSearchFocused(false)
     setSearchError('')
     restoreScroll.current = pageRef.current?.scrollTop || 0
@@ -200,16 +209,10 @@ export default function Carousels() {
     restoreScroll.current = pageRef.current?.scrollTop || 0
     updateQuery(toggleFavoriteFilter(searchParams))
   }
-  const toggleFavoritesExpanded = () => {
-    const expanded = !favoritesExpanded
-    setFavoritesExpanded(expanded)
-    try { localStorage.setItem('reelscribe:carousels:favorites-collapsed', expanded ? '0' : '1') } catch { /* Сворачивание работает и без локального сохранения. */ }
-  }
   const submitAuthor = event => {
     event.preventDefault()
     if (!searchTerm) { chooseAuthor(null); return }
-    const exact = searchMatches.find(profile => profile.username?.toLowerCase() === searchTerm)
-    if (exact || searchMatches.length === 1) chooseAuthor((exact || searchMatches[0]).username)
+    if (exactAuthor || searchMatches.length === 1) chooseAuthor((exactAuthor || searchMatches[0]).username)
     else if (searchMatches.length) setSearchFocused(true)
     else setSearchError('Автор не найден в сохранённой истории.')
   }
@@ -277,141 +280,174 @@ export default function Carousels() {
   const target = collection?.target
   const profile = author && data?.profiles?.find(p => p.username?.toLowerCase() === author.toLowerCase())
   const authorCount = profile?.carousels
+  const allAuthorsLabel = favoriteOnly ? 'Все отслеживаемые' : 'Все авторы'
+  const archiveMode = selectedPeriod === 'archive14d' && !favoriteOnly && !author && !sourceAccount
+  const showCollection = collection && !(isLiveCarouselPeriod(selectedPeriod) && !favoriteOnly)
+  const activeFilters = Number(period === 'custom') + Number(Boolean(sourceAccount))
+    + Number(ranges.min_likes != null || ranges.max_likes != null)
+    + Number(ranges.min_comments != null || ranges.max_comments != null)
+    + Number(excludedAuthors.length > 0)
   const isPartial = coverage?.status === 'partial' || (collection && collection.status !== 'finished')
   const authorUnknown = author && authorCount == null
   const items = (hidden.loading ? [] : data?.items || []).filter(item => !excluded.has(item.username?.toLowerCase()))
   const listItem = items.find(item => String(item.id) === detailId)
   const selectedIds = new Set(selected.items.map(item => item.id))
 
-  return <main className="carousels-page" ref={pageRef}>
+  const selectedPath = `/radar/carousels/selected?${new URLSearchParams({ returnTo: location.pathname + location.search })}`
+  const coverageNotice = showCollection && collection.status !== 'finished'
+    ? (STATUS_LABELS[collection.status] || 'Статус сбора неизвестен')
+    : ((coverage?.status === 'partial' || collection?.review_required > 0) ? 'Неполное покрытие' : '')
+
+  return <main className="carousels-page carousels-compact" ref={pageRef}>
     <div className="carousels-content">
       <button className="carousels-back" type="button" onClick={backToRadar}>← {backPath ? 'К каталогу авторов' : 'Радар'}</button>
-      <header className="carousels-heading">
+      <div className="carousels-heading">
         <div>
-          <span className="carousels-eyebrow">Радар · карусели</span>
-          <h1>{author ? `Карусели @${author}` : sourceAccount ? 'Карусели NEYRO_SET7' : isLiveCarouselPeriod(selectedPeriod) && favoriteOnly ? 'Карусели избранных' : 'Все карусели'}</h1>
-          <p>{data?.start_date && data?.end_date ? `${periodDateFormat.format(new Date(`${data.start_date}T12:00:00+03:00`))} — ${periodDateFormat.format(new Date(`${data.end_date}T12:00:00+03:00`))} · время Москвы` : 'Период загружается…'}</p>
+          <h1>Карусели</h1>
+          <p>{data?.start_date && data?.end_date ? `${periodDateFormat.format(new Date(`${data.start_date}T12:00:00+03:00`))} — ${periodDateFormat.format(new Date(`${data.end_date}T12:00:00+03:00`))} · МСК` : error ? 'Даты периода недоступны' : 'Период загружается…'}</p>
         </div>
-        <div className="carousels-heading-actions">
-          {(author || sourceAccount) && <button type="button" className="carousels-all" onClick={() => changePage({ author: null, source: null, offset: 0 })}>Все карусели</button>}
-        </div>
-      </header>
-      {selected.error && <p className="carousels-error" role="alert">{selected.error}<button type="button" onClick={selected.refresh}>Повторить</button></p>}
+        {(author || sourceAccount) && <button type="button" className="carousels-all" onClick={() => changePage({ author: null, source: null, offset: 0 })}>Сбросить автора и источник</button>}
+      </div>
 
-      <div className="carousels-summary" aria-live="polite">
-        <div className="carousels-summary-count">
-          <strong>{authorUnknown ? '—' : count(total)}</strong>
-          <span>{authorUnknown ? (isPartial ? 'Данные автора ещё не получены' : 'Данные автора недоступны') : 'найдено каруселей'}</span>
+      <div className="carousels-summary">
+        <div className="carousels-compact-stats" aria-live="polite">
+          <strong>{authorUnknown ? '—' : count(total)} {carouselNoun[plural.select(total)]}</strong>
+          {authorUnknown && <span>{isPartial ? 'Данные автора ещё не получены' : 'Данные автора недоступны'}</span>}
+          {showCollection && checked != null && target != null && <span>Проверено {count(checked)} из {count(target)} авторов</span>}
+          {data?.collected_at && <span>Обновлено {date(data.collected_at)} МСК</span>}
+          {coverageNotice && <strong className="carousels-coverage-notice">{coverageNotice}</strong>}
         </div>
-        {collection && !(isLiveCarouselPeriod(selectedPeriod) && !favoriteOnly) && <div className="carousels-progress">
-          <span>{STATUS_LABELS[collection.status] || 'Статус сбора неизвестен'}</span>
-          <b>{count(checked)} / {count(target)} авторов проверено</b>
-          {target > 0 && checked != null && <div className="carousels-progress-track"><i style={{ width: `${Math.min(100, Math.max(0, checked / target * 100))}%` }} /></div>}
-          {ACTIVE_STATUSES.has(collection.status) && <small>Список и счётчики обновляются по мере сбора.</small>}
-          {collection.cooldown_until && <small>Продолжение после {date(collection.cooldown_until)} МСК</small>}
-          {data.collected_at && <small>Обновлено {date(data.collected_at)} МСК</small>}
-          {selectedPeriod === 'archive14d' && <small>19 октября — неполный день. Показан найденный минимум.</small>}
-          {collection.review_required > 0 && <small role="status">Неполный сбор у {count(collection.review_required)} авторов.</small>}
-        </div>}
+        {(coverage || showCollection || data?.collected_at) && <details className="carousels-coverage-details">
+          <summary>Границы истории</summary>
+          <div className="carousels-coverage">
+            {coverage && <span>Подтверждено у {count(coverage.complete_authors)} из {count(coverage.total_authors)} авторов. Доступные даты {coverage.available_from || '—'} — {coverage.available_to || '—'}.</span>}
+            {coverage?.status === 'partial' && <span>Список может пополняться. За выбранный период могут быть другие публикации.</span>}
+            {showCollection && ACTIVE_STATUSES.has(collection.status) && <span>Список и счётчики обновляются по мере сбора.</span>}
+            {showCollection && collection.cooldown_until && <span>Продолжение после {date(collection.cooldown_until)} МСК.</span>}
+            {showCollection && collection.review_required > 0 && <span>Требуется проверка у {count(collection.review_required)} авторов.</span>}
+            {selectedPeriod === 'archive14d' && <span>19 октября — неполный день. Показан найденный минимум.</span>}
+            {data?.collected_at && <span>Фильтры используют результаты последнего сбора.</span>}
+            {isLiveCarouselPeriod(selectedPeriod) && !favoriteOnly && <span>Показаны уже собранные карусели за текущее окно.</span>}
+          </div>
+        </details>}
         <button type="button" className="carousels-reload" onClick={() => { refresh(); syncFavorites() }} disabled={loading}>Обновить</button>
       </div>
 
-      {coverage && <div className={`carousels-coverage${coverage.status === 'partial' ? ' is-partial' : ''}`} role="status">
-        <strong>{coverage.status === 'complete' ? 'Покрытие периода подтверждено' : 'История загружена частично'}</strong>
-        <span>{count(coverage.complete_authors)} / {count(coverage.total_authors)} авторов с подтверждённым покрытием.</span>
-        <span>Доступные границы: {coverage.available_from || 'ещё нет'} — {coverage.available_to || 'ещё нет'}.</span>
-        {coverage.status === 'partial' && <span>Результат может пополняться; отсутствие карточек не означает отсутствие публикаций.</span>}
-      </div>}
-      {data?.collected_at && <p className="carousels-muted">Счётчики по последнему сбору: {date(data.collected_at)} МСК. Фильтры не запускают повторный сбор.</p>}
-
-      <div className="carousels-controls">
+      <div className="carousels-controls carousels-compact-toolbar">
         <label>Период
-          <select aria-label="Период каруселей" value={selectedPeriod || ''} onChange={event => { if (event.target.value === 'custom') { changePage({ period: 'custom', date_from: data.start_date, date_to: data.end_date, id: null, offset: 0 }); return } changePage({ period: event.target.value, date_from: null, date_to: null, id: null, offset: 0 }) }}>
-            {!period && !data && <option value="">Автоматически</option>}
+          <select aria-label="Период каруселей" value={archiveMode ? 'archive-all' : selectedPeriod || ''} onChange={event => {
+            const value = event.target.value
+            if (value === 'archive-all') {
+              changePage({ period: 'archive14d', favorite: '0', author: null, source: null, id: null, offset: 0, date_from: null, date_to: null })
+              return
+            }
+            if (value === 'custom') {
+              changePage({ period: value, date_from: data.start_date, date_to: data.end_date, id: null, offset: 0 })
+              setFiltersExpanded(true)
+              return
+            }
+            changePage({ period: value, date_from: null, date_to: null, id: null, offset: 0 })
+          }}>
+            {!selectedPeriod && <option value="">Автоматически</option>}
             <option value="7d">7 дней · 13–19 октября</option>
             <option value="14d">Последние 14 дней</option>
             <option value="30d">Последние 30 дней</option>
             <option value="4m">Последние 4 месяца</option>
             <option value="custom" disabled={!data?.start_date || !data?.end_date}>Произвольные даты</option>
-            <option value="archive14d">Архив 6–19 октября</option>
+            {selectedPeriod === 'archive14d' && !archiveMode && <option value="archive14d">Архив · 6–19 октября</option>}
+            <option value="archive-all">Архив · {count(selectedPeriod === 'archive14d' ? (collection?.target ?? 586) : 586)} авторов</option>
           </select>
         </label>
-        <button type="button"
-          className={`carousels-archive-shortcut${selectedPeriod === 'archive14d' && !favoriteOnly && !author && !sourceAccount ? ' is-active' : ''}`}
-          aria-pressed={selectedPeriod === 'archive14d' && !favoriteOnly && !author && !sourceAccount}
-          title="Карусели 586 авторов за 6–19 октября"
-          onClick={() => changePage({ period: 'archive14d', favorite: '0', author: null, source: null, id: null, offset: 0 })}>
-          Архив · 586 авторов
-        </button>
-        <form className="carousels-author-search" onSubmit={submitAuthor}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false) }}>
-          <input aria-label="Поиск автора" placeholder="Сердитов или serditov" autoComplete="off"
-            value={searchDraft} onFocus={() => setSearchFocused(true)}
-            onChange={event => { setSearchDraft(event.target.value); setSearchError(''); setSearchFocused(true) }} />
-          {searchDraft && <button type="button" aria-label="Очистить поиск автора" onClick={() => chooseAuthor(null)}>×</button>}
-          <button type="submit" aria-label="Найти автора">⌕</button>
-          {searchFocused && searchMatches.length > 0 && <div className="carousels-author-options" role="listbox" aria-label="Найденные авторы">
-            {searchMatches.map(profile => <button key={profile.username} type="button" role="option" aria-selected={author === profile.username}
-              onClick={() => chooseAuthor(profile.username)}>@{profile.username}</button>)}
-          </div>}
-          {searchError && <span className="carousels-author-search-error" role="alert">{searchError}</span>}
-        </form>
-        {!isLiveCarouselPeriod(selectedPeriod) && <label className="carousels-favorite-toggle">
-          <input type="checkbox" checked={favoriteOnly} onChange={event => changePage({ favorite: event.target.checked ? '1' : null, offset: 0 })} />
-          Только избранные
-        </label>}
-        <label className="carousels-favorite-toggle">
-          <input type="checkbox" checked={sourceAccount === 'neyro_set7'} onChange={event => changePage({ source: event.target.checked ? 'neyro_set7' : null, offset: 0 })} />
-          Только NEYRO_SET7
-        </label>
-        <label>Сортировать
-          <select value={sort} onChange={event => changePage({ sort: event.target.value, offset: 0 })}>
-            <option value="timestamp">По дате</option>
-            <option value="likes">По лайкам</option>
-            <option value="comments">По комментариям</option>
+        <div className="carousels-compact-author">
+          <label id="carousels-author-status" htmlFor="carousels-author-input">{author ? `Автор @${author.replace(/^@/, '')}` : allAuthorsLabel}</label>
+          <form className="carousels-author-search" onSubmit={submitAuthor}
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearchFocused(false) }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && searchFocused) { event.stopPropagation(); setSearchFocused(false) }
+            }}>
+            <input ref={authorInputRef} id="carousels-author-input" aria-label="Поиск автора" aria-describedby="carousels-author-status"
+              placeholder="Ник автора" autoComplete="off" value={searchDraft}
+              onFocus={() => setSearchFocused(true)} onClick={() => setSearchFocused(true)}
+              onKeyDown={event => {
+                if (event.key === 'ArrowDown' && hasAuthorOptions) {
+                  event.preventDefault()
+                  if (searchFocused) event.currentTarget.form?.querySelector('.carousels-author-options button')?.focus()
+                  else setSearchFocused(true)
+                }
+              }}
+              onChange={event => { setSearchDraft(event.target.value); setSearchError(''); setSearchFocused(true) }} />
+            {(searchDraft || author) && <button type="button" aria-label="Очистить поиск автора" onClick={() => chooseAuthor(null)}>×</button>}
+            <button type="submit" aria-label="Найти автора">⌕</button>
+            {searchFocused && hasAuthorOptions && <div className="carousels-author-options" role="group" aria-label="Доступные авторы">
+              {author && <button type="button" onClick={() => chooseAuthor(null)}>Все авторы</button>}
+              {searchMatches.map(profile => <button key={profile.username} type="button"
+                aria-pressed={author.toLowerCase().replace(/^@/, '') === profile.username.toLowerCase()}
+                onClick={() => chooseAuthor(profile.username)}>@{profile.username}</button>)}
+            </div>}
+            {searchError && <span className="carousels-author-search-error" role="alert">{searchError}</span>}
+          </form>
+        </div>
+        <label>Сортировка
+          <select value={`${sort}:${order}`} onChange={event => {
+            const [nextSort, nextOrder] = event.target.value.split(':')
+            changePage({ sort: nextSort, order: nextOrder, offset: 0 })
+          }}>
+            {Object.entries(ORDER_LABELS).flatMap(([key, orders]) => Object.entries(orders).map(([direction, label]) =>
+              <option key={`${key}:${direction}`} value={`${key}:${direction}`}>{label}</option>))}
           </select>
         </label>
-        <label>Порядок
-          <select value={order} onChange={event => changePage({ order: event.target.value, offset: 0 })}>
-            <option value="desc">{ORDER_LABELS[sort].desc}</option>
-            <option value="asc">{ORDER_LABELS[sort].asc}</option>
-          </select>
-        </label>
-        <div className="carousels-page-actions">
-        <label>Подгружать по
-          <select value={limit} onChange={event => changePage({ limit: event.target.value, offset: 0 })}>
-            <option value="50">50</option>
-            <option value="100">100</option>
-          </select>
-        </label>
-          <button type="button" className="carousels-all" onClick={() => navigate(`/radar/carousels/selected?${new URLSearchParams({ returnTo: location.pathname + location.search })}`, { state: { carouselScrollTop: pageRef.current?.scrollTop || 0 } })}>Отобранные карусели ({selected.loading ? '…' : count(selected.items.length)})</button>
+        <div className="carousels-compact-actions">
+          <button type="button" className="carousels-all" aria-expanded={filtersExpanded} aria-controls="carousels-filter-content"
+            onClick={() => setFiltersExpanded(value => !value)}>Фильтры{activeFilters > 0 ? ` (${activeFilters})` : ''}</button>
+          <button type="button" className="carousels-all" aria-expanded={favoritesExpanded} aria-controls="carousels-favorites-content"
+            onClick={() => setFavoritesExpanded(value => !value)}>
+            Отслеживаемые авторы ({favoriteLoading ? '…' : count(favorites.authors.length)}){favoriteError && !favoritesExpanded && <span className="carousels-coverage-notice"> · Ошибка</span>}
+          </button>
+          <Link className="carousels-all" to={selectedPath} onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            navigate(selectedPath, { state: { carouselScrollTop: pageRef.current?.scrollTop || 0 } })
+          }}>Отобранные ({selected.loading ? '…' : count(selected.items.length)})</Link>
         </div>
       </div>
+      {selected.error && <p className="carousels-error" role="alert">{selected.error}<button type="button" onClick={selected.refresh}>Повторить</button></p>}
 
-      <form className="carousels-range-form" onSubmit={applyRanges} noValidate>
-        <fieldset><legend>Даты публикации · Москва</legend>
-          <label>С<input type="date" aria-label="Дата с" value={rangeDraft.date_from} onChange={event => setRangeDraft(value => ({ ...value, date_from: event.target.value }))} /></label>
-          <label>По<input type="date" aria-label="Дата по" value={rangeDraft.date_to} onChange={event => setRangeDraft(value => ({ ...value, date_to: event.target.value }))} /></label>
-        </fieldset>
-        {[['likes', 'Лайки'], ['comments', 'Комментарии']].map(([key, title]) => <fieldset key={key}><legend>{title}</legend>
-          {['min', 'max'].map((bound, index) => <label key={bound}>{index ? 'До' : 'От'}<input type="number" min="0" step="1" inputMode="numeric" aria-label={`${title} ${index ? 'до' : 'от'}`} placeholder="Любое" value={rangeDraft[`${bound}_${key}`]} onChange={event => setRangeDraft(value => ({ ...value, [`${bound}_${key}`]: event.target.value }))} /></label>)}
-        </fieldset>)}
-        <div className="carousels-range-actions"><button type="submit">Применить фильтры</button>
-          <button type="button" onClick={() => { setRangeError(''); setRangeDraft(Object.fromEntries(CAROUSEL_RANGE_KEYS.map(key => [key, '']))); changePage({ ...Object.fromEntries(CAROUSEL_RANGE_KEYS.map(key => [key, null])), period: period === 'custom' ? '4m' : period, id: null, offset: 0 }) }}>Сбросить диапазоны</button></div>
-        {rangeError && <p className="carousels-range-error" role="alert">{rangeError}</p>}
-      </form>
-
-      <section className="carousels-favorites-list" aria-label="Избранные авторы">
-        <div className="carousels-favorites-heading">
-          <h2><button type="button" className="carousels-favorites-toggle" aria-expanded={favoritesExpanded}
-            aria-controls="carousels-favorites-content" onClick={toggleFavoritesExpanded}>
-            <span aria-hidden="true">{favoritesExpanded ? '▾' : '▸'}</span> Избранные авторы ({favorites.authors.length})
-            <small>{favoritesExpanded ? 'Скрыть' : 'Показать'}</small>
-          </button></h2>
-          <button type="button" className={`carousels-favorites-reset${favoriteOnly && !author ? ' is-active' : ''}`}
-            aria-pressed={favoriteOnly && !author} onClick={toggleAllFavorites}>Все избранные</button>
+      <section id="carousels-filter-content" className="carousels-filter-panel" hidden={!filtersExpanded}>
+        <div className="carousels-filter-sources">
+          <label className="carousels-filter-source">
+            <input type="checkbox" checked={favoriteOnly} onChange={event => changePage({ favorite: event.target.checked ? '1' : '0', offset: 0 })} />
+            Только отслеживаемые
+          </label>
+          <label className="carousels-filter-source">
+            <input type="checkbox" checked={sourceAccount === 'neyro_set7'} onChange={event => changePage({ source: event.target.checked ? 'neyro_set7' : null, offset: 0 })} />
+            Только NEYRO_SET7
+          </label>
         </div>
-        <div id="carousels-favorites-content" hidden={!favoritesExpanded}>
+        <form className="carousels-range-form" onSubmit={applyRanges} noValidate>
+          <fieldset><legend>Даты публикации · Москва</legend>
+            <label>С<input type="date" aria-label="Дата с" value={rangeDraft.date_from} onChange={event => setRangeDraft(value => ({ ...value, date_from: event.target.value }))} /></label>
+            <label>По<input type="date" aria-label="Дата по" value={rangeDraft.date_to} onChange={event => setRangeDraft(value => ({ ...value, date_to: event.target.value }))} /></label>
+          </fieldset>
+          {[['likes', 'Лайки'], ['comments', 'Комментарии']].map(([key, title]) => <fieldset key={key}><legend>{title}</legend>
+            {['min', 'max'].map((bound, index) => <label key={bound}>{index ? 'До' : 'От'}<input type="number" min="0" step="1" inputMode="numeric" aria-label={`${title} ${index ? 'до' : 'от'}`} placeholder="Любое" value={rangeDraft[`${bound}_${key}`]} onChange={event => setRangeDraft(value => ({ ...value, [`${bound}_${key}`]: event.target.value }))} /></label>)}
+          </fieldset>)}
+          <div className="carousels-range-actions"><button type="submit">Применить фильтры</button>
+            <button type="button" onClick={() => { setRangeError(''); setRangeDraft(Object.fromEntries(CAROUSEL_RANGE_KEYS.map(key => [key, '']))); changePage({ ...Object.fromEntries(CAROUSEL_RANGE_KEYS.map(key => [key, null])), period: period === 'custom' ? '4m' : period, id: null, offset: 0 }) }}>Сбросить диапазоны</button></div>
+          {rangeError && <p className="carousels-range-error" role="alert">{rangeError}</p>}
+        </form>
+        <details className="carousels-hidden-list">
+          <summary>Скрытые авторы ({hidden.authors.length})</summary>
+          <p className="carousels-muted">Общий список на всех устройствах.</p>
+          {hidden.loading ? <p role="status">Загружаем общий список…</p> : hidden.authors.length ? <ul>{hidden.authors.map(item => <li key={item.username}>
+            <span>@{item.username}</span><small>{date(item.hidden_at)}</small>
+            <button type="button" disabled={hidden.loading || hidden.busy.has(item.username)} onClick={() => changeHidden(item.username, false)}>Вернуть в сетку</button>
+          </li>)}</ul> : <p className="carousels-muted">Скрытых авторов пока нет.</p>}
+        </details>
+      </section>
+
+      <section id="carousels-favorites-content" className="carousels-favorites-list" aria-label="Отслеживаемые авторы" hidden={!favoritesExpanded}>
+        <button type="button" className={`carousels-favorites-reset${favoriteOnly && !author ? ' is-active' : ''}`}
+          aria-pressed={favoriteOnly && !author} onClick={toggleAllFavorites}>Все избранные</button>
         <p className="carousels-muted">Общий список на всех устройствах. Сбор новых авторов начинается автоматически; доступны публичные профессиональные профили.</p>
         <form className="carousels-profile-form" onSubmit={submitFavorite}>
           <label htmlFor="favorite-profile">Ссылка на профиль Instagram или @username</label>
@@ -437,17 +473,8 @@ export default function Carousels() {
         {legacy.error && <p role="alert">{legacy.error}</p>}
         {favoriteNotice && <p role="status">{favoriteNotice}</p>}
         {favoriteError && <p className="carousels-error" role="alert">{favoriteError}<button type="button" onClick={() => syncFavorites()}>Повторить</button></p>}
-        </div>
       </section>
 
-      <details className="carousels-hidden-list">
-        <summary>Скрытые авторы ({hidden.authors.length})</summary>
-        <p className="carousels-muted">Общий список на всех устройствах.</p>
-        {hidden.loading ? <p role="status">Загружаем общий список…</p> : hidden.authors.length ? <ul>{hidden.authors.map(item => <li key={item.username}>
-          <span>@{item.username}</span><small>{date(item.hidden_at)}</small>
-          <button type="button" disabled={hidden.loading || hidden.busy.has(item.username)} onClick={() => changeHidden(item.username, false)}>Вернуть в сетку</button>
-        </li>)}</ul> : <p className="carousels-muted">Скрытых авторов пока нет.</p>}
-      </details>
       {hidden.warning && <p className="carousels-error" role="alert">{hidden.warning}</p>}
       {hidden.error && <p className="carousels-error" role="alert">{hidden.error}<button type="button" onClick={hidden.refresh}>Повторить</button></p>}
       {lastHidden && <div className="carousels-hide-notice" role="status">Автор @{lastHidden} скрыт.
@@ -461,7 +488,6 @@ export default function Carousels() {
       {error && <div className="carousels-error" role="alert">{error}<button type="button" onClick={refresh}>Повторить</button></div>}
       {(hidden.loading || (loading && !data)) && <p className="carousels-loading" role="status">Загружаем карусели…</p>}
       {!hidden.loading && !loading && !error && !items.length && <p className="carousels-empty">{isLiveCarouselPeriod(period) && favoriteOnly ? favoriteLoading ? 'Проверяем общий список избранных…' : !favorites.authors.length ? 'Добавьте профиль в общий список избранных.' : data?.coverage?.status === 'partial' ? 'История загружена не полностью. За выбранные даты и с этими фильтрами пока ничего не найдено; результат может пополниться.' : 'Авторы проверены. За выбранный период и с текущими фильтрами каруселей нет.' : favoriteOnly && !favorites.authors.length ? 'Список избранных авторов пуст. Добавьте авторов звёздой на карточках.' : authorUnknown ? 'Данные каруселей этого автора пока недоступны.' : 'Каруселей по выбранному фильтру пока нет.'}</p>}
-      {isLiveCarouselPeriod(period) && !favoriteOnly && <p className="carousels-muted">Уже собранные карусели всех авторов за текущее окно. Новый сбор по всем авторам не запускается.</p>}
       {!!items.length && <div className="carousels-grid">
         {items.map(item => <div className="carousels-tile" key={item.id}><CarouselCard item={item} onOpen={() => updateQuery({ id: item.id, period: selectedPeriod })}
           coverContent={<CarouselCoverTranslation id={item.id} period={selectedPeriod} rootRef={pageRef} />} /><button type="button" className={`carousels-select${selectedIds.has(String(item.id)) ? ' is-selected' : ''}`}
@@ -487,6 +513,12 @@ export default function Carousels() {
 
       {data && <div className="carousels-feed-end" ref={sentinelRef} aria-live="polite">
         <span>{count(items.length)} / {count(total)}</span>
+        <label className="carousels-batch-size">Подгружать по
+          <select value={limit} onChange={event => changePage({ limit: event.target.value, offset: 0 })}>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </label>
         {loadingMore && <span role="status">Загружаем следующие карусели…</span>}
         {moreError && <p role="alert">{moreError}</p>}
         {hasMore && <button type="button" onClick={loadMore} disabled={loading || loadingMore}>
