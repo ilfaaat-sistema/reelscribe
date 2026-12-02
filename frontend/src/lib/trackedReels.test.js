@@ -5,13 +5,22 @@ import { formatNormRatio, nextReelSort, normLevel, readReelSort } from './tracke
 test('Новая числовая сортировка начинается с убывания и сбрасывает страницу', () => {
   const current = readReelSort(new URLSearchParams('view=table&author=someone&page=2'))
   assert.deepEqual(current, { sort: 'timestamp', order: 'desc' })
-  for (const field of ['views', 'likes', 'comments', 'like_pct', 'comment_pct', 'performance']) {
+  for (const field of ['views', 'likes', 'comments', 'like_pct', 'comment_pct']) {
     const next = nextReelSort(current, field)
     assert.deepEqual(next, { sort: field, order: 'desc', page: '' })
     assert.deepEqual(nextReelSort(next, field), { sort: field, order: 'asc', page: '' })
   }
   assert.deepEqual(readReelSort(new URLSearchParams('sort=likes&order=asc')), { sort: 'likes', order: 'asc' })
   assert.deepEqual(readReelSort(new URLSearchParams('sort=invalid&order=invalid')), current)
+})
+
+test('Старая сортировка по норме автора открывает таблицу от новых к старым', () => {
+  for (const order of ['asc', 'desc']) {
+    assert.deepEqual(readReelSort(new URLSearchParams(`view=table&sort=performance&order=${order}`)),
+      { sort: 'timestamp', order: 'desc' })
+  }
+  assert.deepEqual(readReelSort(new URLSearchParams('view=table&sort=comments&order=asc')),
+    { sort: 'comments', order: 'asc' })
 })
 
 test('Залёт требует кратности не меньше трёх и не меньше десяти сравнений', () => {

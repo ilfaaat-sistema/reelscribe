@@ -1,7 +1,8 @@
-const sortFields = new Set(['timestamp', 'username', 'views', 'likes', 'comments', 'like_pct', 'comment_pct', 'performance'])
+const sortFields = new Set(['timestamp', 'username', 'views', 'likes', 'comments', 'like_pct', 'comment_pct'])
 
 export function readReelSort(params) {
   const field = params.get('sort')
+  if (field === 'performance') return { sort: 'timestamp', order: 'desc' }
   return {
     sort: sortFields.has(field) ? field : 'timestamp',
     order: params.get('order') === 'asc' ? 'asc' : 'desc',
